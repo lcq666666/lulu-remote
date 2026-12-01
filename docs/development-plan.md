@@ -30,6 +30,18 @@
 
 2026-11-27 在 Windows 上运行 v0.2.1（`b39e9d3`）和拆分版（`3b8ebcb`）的配对界面测试，两次都连接同一台真实 Sunshine 主机，显示 4 位 PIN、自动提交、提示配对成功，并保存和读回已配对状态。拆分版使用编译后的独立 EXE。测试使用隔离的本地存储，结束后已清理测试授权并核对原有授权。启动器和配对组件分析均通过，本地 26 项测试全部通过。GitHub Actions 第 38 次构建通过，产出 Windows 安装包、便携版和签名一致的两个 Android APK。
 
+### F00′ 整项目 GPL-3.0-only 与单 APK（2026-12-01，取代 F00 的独立进程方案）
+
+用户 2026-12-01 决定接受 GPL 开源，F00 的「配对模块拆独立进程 + 独立 APK」不再是许可必需，改为单 APK 内嵌，理由和代价见 `decisions.md`。
+
+- [ ] 根 `LICENSE` 换成 GPL-3.0-only 全文，`installer/licenses/LULU-LICENSE.txt` 同步；删除 `launcher/LICENSE-MIT` 并注明 MIT 壳子许可作废；README 写清开源范围、第三方 GPL 组件和「源码可编译绕过激活」的代价。
+- [ ] 配对模块保留为独立 Dart 包 `pairing_worker/`（带 GPL 头），以 path 依赖编进启动器，Android 同进程调用；删除独立配对 APK、Binder 通道、同签名校验、`pairing_worker/android_app/`。Windows 仍保留 `lulu_pairing_worker.exe` 进程形态。
+- [ ] CI 只构建、签名、校验一个 APK，并核对唯一性和版本；Release 附件改为整包对应源码 `LULU-Remote-Source.zip`。
+- [ ] F03 在线激活降级：设置检查清单和 README 明说激活只用于官方版本管理，源码可编译绕过，不宣传防复制。
+- [ ] 验收：`flutter analyze` 干净，`flutter test` 全过，`dart analyze` / `dart test` 全过，CI 只出一个 APK，安装后配对、连接、断开正常。真机结果由用户填写。
+
+本地进度（2026-12-01，Flutter 3.22.3 / Dart 3.4.4）：`flutter analyze` 无问题；启动器 108 项测试全过（含新增 4 项进程内配对测试）；`dart analyze lib bin test` 无问题，配对模块 15 项测试全过。CI 单 APK 与真机结果待补。
+
 ### F01 隐私屏（三档）
 
 - [ ] 按隐私屏与自动锁屏设计的改 1 实现。新增 `launcher/lib/services/privacy_screen_service.dart`，管理显示、隐藏和会话状态。SharedPreferences 键为 `lulu_privacy_mode`（`off` / `black` / `image`，默认 `off`）和 `lulu_privacy_image`（可空本地路径）。

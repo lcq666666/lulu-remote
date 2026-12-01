@@ -158,6 +158,13 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
               const SizedBox(height: 16),
             ],
+            const Card(
+              child: ListTile(
+                title: Text('官方版本激活'),
+                subtitle: Text('激活仅用于管理官方版本。项目采用 GPL-3.0-only，'
+                    '任何人都可以用源码编译去掉激活检查的版本。'),
+              ),
+            ),
             Card(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,

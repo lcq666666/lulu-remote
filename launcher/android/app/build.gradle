@@ -4,8 +4,7 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
-// Both APKs ship together. Ignore Flutter's generated local.properties
-// version overrides so the launcher and companion always match the manifest.
+// Use the version declared in pubspec.yaml for the published APK.
 def versionLine = (file('../../pubspec.yaml').getText('UTF-8') =~ /(?m)^version: ([0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?)\+(\d+)\s*$/)
 if (!versionLine.find()) {
     throw new GradleException('Invalid launcher version in pubspec.yaml')
@@ -33,35 +32,27 @@ android {
         versionName versionLine.group(1)
     }
 
-    def sharedDebugKeystore = System.getenv('LULU_ANDROID_DEBUG_KEYSTORE')
-    if (sharedDebugKeystore) {
-        signingConfigs {
-            debug {
-                storeFile file(sharedDebugKeystore)
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
-            }
-        }
-    }
-
     def keyProperties = new Properties()
     def keyPropertiesFile = rootProject.file('key.properties')
-    if (keyPropertiesFile.exists()) {
+    def ciKeystore = System.getenv('LULU_ANDROID_RELEASE_KEYSTORE')
+    if (!ciKeystore && keyPropertiesFile.exists()) {
         keyPropertiesFile.withInputStream { keyProperties.load(it) }
+    }
+    def hasReleaseKey = ciKeystore || !keyProperties.isEmpty()
+    if (hasReleaseKey) {
         signingConfigs {
             release {
-                keyAlias keyProperties['keyAlias']
-                keyPassword keyProperties['keyPassword']
-                storeFile file(keyProperties['storeFile'])
-                storePassword keyProperties['storePassword']
+                keyAlias ciKeystore ? System.getenv('ANDROID_KEY_ALIAS') : keyProperties['keyAlias']
+                keyPassword ciKeystore ? System.getenv('ANDROID_KEY_PASSWORD') : keyProperties['keyPassword']
+                storeFile file(ciKeystore ?: keyProperties['storeFile'])
+                storePassword ciKeystore ? System.getenv('ANDROID_KEYSTORE_PASSWORD') : keyProperties['storePassword']
             }
         }
     }
 
     buildTypes {
         release {
-            if (keyPropertiesFile.exists()) {
+            if (hasReleaseKey) {
                 signingConfig signingConfigs.release
             }
         }

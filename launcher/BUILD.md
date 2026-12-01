@@ -30,7 +30,7 @@ This is the fix for the "too many separate downloads" complaint
 
 | Who | Needs |
 |---|---|
-| **User** (uses LULU) | Packages from GitHub Releases: `LULU-Remote-Setup-*.exe` (control PC), `LULU-Host-Setup-*.exe` (each remote PC), `LULU-Remote-*.apk` and `LULU-Pairing-Worker-*.apk` (phone). **No** Flutter, Visual Studio, Android SDK, or Inno Setup. |
+| **User** (uses LULU) | Packages from GitHub Releases: `LULU-Remote-Setup-*.exe` (control PC), `LULU-Host-Setup-*.exe` (each remote PC), `LULU-Remote-*.apk` (phone, pairing included). **No** Flutter, Visual Studio, Android SDK, or Inno Setup. |
 | **CI** (builds LULU) | Flutter 3.22+, Inno Setup 6.x, JDK 17 — all installed by `.github/workflows/build.yml` on the runners. |
 | **Developer** (changes LULU code locally) | Same as CI, plus a Windows PC for `flutter build windows` and an Android SDK for `flutter build apk`. Local builds are for development only — release installers always come from CI. |
 
@@ -108,9 +108,12 @@ flutter build apk --debug
 flutter build apk --release
 ```
 
-Both Android APKs are needed for in-app pairing. In CI the companion is built in
-`../pairing_worker/android_app/` after copying the generated Gradle wrapper
-from `android/`. Build both on the same machine for matching debug signatures.
+One Android APK carries both the launcher and the pairing engine. The engine is
+the `../pairing_worker/` Dart package pulled in as a path dependency, so
+`flutter build apk` alone produces a complete package — no second app, no
+Binder channel, no matching-signature requirement. Windows keeps the
+`pairing_worker` executable because the launcher there is not the only entry
+point for pairing.
 
 ## First-run checklist on the build machine
 
@@ -207,8 +210,9 @@ Do not present any of these as working until the named test passes:
   `../release/THIRD-PARTY.md`; the build-time `vendor/MANIFEST.md`
   carries the hashes actually downloaded. Ship their LICENSE texts
   (CI fetches them into the installers' `licenses\` folders).
-- `../pairing_worker/` ships under GPL-3.0 (see its README). The rest of the
-  launcher is MIT. Do not merge the two licences into one file.
+- The whole repository, this launcher included, ships under GPL-3.0-only
+  (`../LICENSE`). Third-party engines stay under their own GPL-3.0 licences —
+  their notices are separate files, don't merge them into one.
 - Windows exe is unsigned in v1 — SmartScreen will warn. A code-signing
   certificate is the only fix; do not work around it with an installer
   that suppresses the warning.

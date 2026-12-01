@@ -21,10 +21,12 @@ encryption itself — those belong to Sunshine, Moonlight and Tailscale.
 lib/
   main.dart            entry point
   app.dart             MaterialApp + dark green/teal theme
-  models/              Device, QualityPreset (MIT, launcher code)
+  models/              Device, QualityPreset (GPL-3.0-only)
   services/            device store, secure store, Moonlight launcher,
-                       mesh status, host-setup checklist (MIT)
-  services/pairing_worker_client.dart  local pairing worker IPC
+                       mesh status, host-setup checklist (GPL-3.0-only)
+  services/pairing_worker_client.dart  pairing client: in-process on Android,
+                       worker executable on Windows
+  services/pairing_in_process.dart     runs the pairing engine inside the APK
   screens/             home, pairing, add-device, setup checklist
   widgets/             device card, PIN display
 android/               MainActivity (MethodChannel for Moonlight Intents)
@@ -43,6 +45,12 @@ test/                   launcher and pairing IPC tests
 - No Sunshine / Moonlight binaries are bundled. The launcher detects the
   stock installs and shows a setup checklist when one is missing.
 
-## Licence split
+## Licence
 
-The launcher is MIT. GameStream pairing runs in the separate GPL-3.0-only component documented in `../pairing_worker/README.md`. On Windows, the installer and portable ZIP include the component. On Android, install the companion APK from the same build.
+The whole repository is GPL-3.0-only, including this launcher and the pairing
+module in `../pairing_worker/`. See `../README.md` and the root `LICENSE`.
+
+On Windows the pairing engine still runs as `lulu_pairing_worker.exe` next to
+the launcher (a process boundary, not a licence boundary). On Android the same
+Dart package is compiled into the single launcher APK — there is no companion
+APK any more.

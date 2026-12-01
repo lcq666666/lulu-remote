@@ -20,7 +20,7 @@ name: Build LULU Remote installers
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/gpl-single-apk]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -242,36 +242,13 @@ jobs:
       - name: Generate missing Android runner files
         working-directory: launcher
         run: flutter create --platforms=android --org=com.lulu --project-name=remote --no-pub .
-      - name: Prepare companion Gradle wrapper
-        run: |
-          cp launcher/android/gradlew pairing_worker/android_app/android/
-          cp launcher/android/gradle/wrapper/gradle-wrapper.jar pairing_worker/android_app/android/gradle/wrapper/
-      - name: Configure a shared release signing identity
-        if: ${{ steps.keystore.outputs.configured == 'true' }}
-        run: |
-          umask 077
-          key_file="$RUNNER_TEMP/lulu-release.keystore"
-          if [[ -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" || -z "$ANDROID_KEY_ALIAS" ]]; then
-            echo '::error::The Android release keystore alias and passwords are mandatory.'
-            exit 1
-          fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$key_file"
-          for app in launcher pairing_worker/android_app; do
-            cat > "$app/android/key.properties" <<EOF
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyPassword=$ANDROID_KEY_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          storeFile=$key_file
-          EOF
-          done
+      - name: Build the Android APK
         env:
+          HAS_RELEASE_KEY: ${{ steps.keystore.outputs.configured }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      - name: Build matching Android APKs
-        env:
-          HAS_RELEASE_KEY: ${{ steps.keystore.outputs.configured }}
           ACTIVATION_ENABLED: ${{ needs.activation-server.outputs.enabled }}
           PUBLIC_KEY: ${{ needs.activation-server.outputs.public-key }}
           ACTIVATION_SERVER: ${{ needs.activation-server.outputs.server-url }}
@@ -279,12 +256,17 @@ jobs:
           mode=debug
           if [ "$HAS_RELEASE_KEY" = true ]; then
             mode=release
-          else
-            export LULU_ANDROID_DEBUG_KEYSTORE="$RUNNER_TEMP/lulu-debug.keystore"
-            keytool -genkeypair -keystore "$LULU_ANDROID_DEBUG_KEYSTORE" \
-              -storepass android -keypass android -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+            umask 077
+            if [[ -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" || -z "$ANDROID_KEY_ALIAS" ]]; then
+              echo '::error::The Android release keystore alias and passwords are mandatory.'
+              exit 1
+            fi
+            signing_dir="$(mktemp -d /dev/shm/lulu-signing.XXXXXXXX)"
+            export LULU_ANDROID_RELEASE_KEYSTORE="$signing_dir/release.keystore"
+            trap 'rm -f -- "$LULU_ANDROID_RELEASE_KEYSTORE"; rmdir -- "$signing_dir"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$LULU_ANDROID_RELEASE_KEYSTORE"
           fi
+          unset ANDROID_KEYSTORE_BASE64
           activation=()
           if [[ "$ACTIVATION_ENABLED" == true ]]; then
             activation+=("--dart-define=LULU_ACTIVATION_REQUIRED=true"
@@ -292,12 +274,9 @@ jobs:
               "--dart-define=LULU_ACTIVATION_SERVER=$ACTIVATION_SERVER")
           fi
           (cd launcher && flutter pub get && flutter build apk "--$mode" "${activation[@]}")
-          (cd pairing_worker/android_app && flutter pub get && flutter build apk "--$mode")
           mkdir -p android-dist
           cp "launcher/build/app/outputs/flutter-apk/app-$mode.apk" "android-dist/LULU-Remote-$mode.apk"
-          cp "pairing_worker/android_app/build/app/outputs/flutter-apk/app-$mode.apk" "android-dist/LULU-Pairing-Worker-$mode.apk"
-          git archive --format=zip --output=android-dist/LULU-Pairing-Worker-Source.zip HEAD pairing_worker launcher/pubspec.yaml installer/scripts/build-pairing-worker.ps1 .github/workflows/build.yml
-      - name: Verify Android package versions
+      - name: Verify the single Android package and version
         run: |
           version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?\+[0-9]+)$/\1/p' launcher/pubspec.yaml)"
           if [[ -z "$version" ]]; then exit 1; fi
@@ -311,28 +290,22 @@ jobs:
               return 1
             fi
           }
-          verify_package android-dist/LULU-Remote-*.apk com.lulu.remote
-          verify_package android-dist/LULU-Pairing-Worker-*.apk com.lulu.remote.pairing
+          shopt -s nullglob
+          apks=(android-dist/*.apk)
+          if [[ "${#apks[@]}" -ne 1 || "${apks[0]}" != android-dist/LULU-Remote-*.apk ]]; then
+            echo '::error::Expected exactly one LULU Remote Android APK.'
+            exit 1
+          fi
+          verify_package "${apks[0]}" com.lulu.remote
       - name: Verify Android backup policy in the launcher APK
         run: |
           aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
           python3 launcher/test/native/test_android_backup_policy.py
           python3 launcher/test/native/test_android_backup_policy.py --apk "$aapt2" android-dist/LULU-Remote-*.apk
-      - name: Verify matching Android signatures
+      - name: Verify the APK signature
         run: |
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
-          certificate() {
-            local verified
-            verified="$("$apksigner" verify --print-certs "$1")" || return 1
-            # apksigner may label the APK signer by number or signing scheme.
-            sed -En 's/^(V[0-9.]+ )?Signer[^:]*:? certificate SHA-256 digest: *([[:xdigit:]:]+)[[:space:]]*$/\2/ip' <<< "$verified" | tr -d ':' | sort -u
-          }
-          launcher_cert="$(certificate android-dist/LULU-Remote-*.apk)"
-          worker_cert="$(certificate android-dist/LULU-Pairing-Worker-*.apk)"
-          if [[ ! "$launcher_cert" =~ ^[[:xdigit:]]{64}$ || "$launcher_cert" != "$worker_cert" ]]; then
-            echo '::error::Expected the launcher and pairing worker to have one matching signing certificate.'
-            exit 1
-          fi
+          "$apksigner" verify --print-certs android-dist/LULU-Remote-*.apk
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -346,9 +319,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
+      - name: Archive LULU corresponding source
+        run: git archive --format=zip --prefix=lulu-remote/ --output="dist/LULU-Remote-Source.zip" HEAD
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -357,12 +333,12 @@ jobs:
             dist/windows-installers/dist/*.zip
             dist/android-apk/*.apk
             dist/activation-server/*.exe
-            dist/android-apk/LULU-Pairing-Worker-Source.zip
+            dist/LULU-Remote-Source.zip
             dist/windows-installers/vendor/MANIFEST.md
           body: |
             ### 在线激活
 
-            本版首次联网激活需要作者发放的一次性密钥。激活后，已激活设备仍可离线启动。
+            官方构建首次联网激活需要作者发放的一次性密钥。激活后，已激活设备仍可离线启动。LULU 使用 GPL-3.0-only，任何人都可以从源码编译去掉激活检查的版本。对应源码随发布附件提供。
             作者在激活服务器上运行 `lulu-auth-*-windows-x64.exe init` 初始化，运行 `serve --listen 组网IP:8765` 启动服务。使用 `lulu-keygen-*-windows-x64.exe keys generate --count 20 --note 实验室` 生成密钥。部署与备份见 `server/README.md`。
 
             ### Windows 连接修复
@@ -377,7 +353,7 @@ jobs:
 
             ### Android
 
-            安装同一次构建提供的 `LULU-Remote-release.apk` 和 `LULU-Pairing-Worker-release.apk`。如果已安装旧版调试 APK，先记录设备信息，再卸载旧的两个 APK，并重新安装。手机仍需安装 Moonlight。
+            安装 `LULU-Remote-release.apk`。旧版独立配对组件可在安装成功后卸载。手机仍需安装 Moonlight，首次连接在 Moonlight 内完成 PIN 配对。
 
             组件版本、校验值和许可信息见 `MANIFEST.md`。
           fail_on_unmatched_files: true

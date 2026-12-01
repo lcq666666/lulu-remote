@@ -12,9 +12,9 @@ Windows 文件名中的 `<版本>` 取自 `launcher/pubspec.yaml`，不含 `+` �
 |---|---|---|
 | `LULU-Remote-Setup-<版本>.exe` | Windows 通用版，可控制其他电脑，也可开启被控 | 首次连接从设备卡开始。随包携带 Moonlight；缺少被控组件时在「让别人连接我」按提示准备。 |
 | `LULU-Host-Setup-<版本>.exe` | Windows 专用被控机 | 安装过程准备 Sunshine 和 Tailscale、检查服务是否就绪；失败时停止并指出出错步骤。 |
-| `LULU-Remote-release.apk` 和 `LULU-Pairing-Worker-release.apk` | Android 启动器与配对伴侣 | 两份装同一次构建。Moonlight 独立安装。旧版调试 APK 如果签名不同，需要先记录配置再卸载重装。 |
+| `LULU-Remote-release.apk` | Android 启动器（已含配对模块） | 只有一个 APK，配对在应用内完成。Moonlight 独立安装。旧版调试 APK 或旧版独立配对组件如果签名不同，需要先记录配置再卸载重装。 |
 
-正式发布从 GitHub Releases 取包，验收版从指定 GitHub Actions 运行的 Artifacts 取包。不要混用不同构建的两份 Android APK。
+正式发布从 GitHub Releases 取包，验收版从指定 GitHub Actions 运行的 Artifacts 取包。Android 只有一个 APK，不存在两份搭配的问题。
 
 ## 目录
 
@@ -24,7 +24,7 @@ installer/
   README.md                本文件
   .gitignore               vendor/ 里下载来的安装包不进仓库
   licenses/                随包的许可与源码说明（纯文本，进仓库）
-    LULU-LICENSE.txt           LULU 启动器 MIT 许可（安装向导里显示的那个）
+    LULU-LICENSE.txt           LULU 整项目 GPL-3.0-only 许可（安装向导里显示的那个）
     MOONLIGHT-SOURCE-OFFER.txt Moonlight Qt GPL-3.0 源码获取方式
     SUNSHINE-SOURCE-OFFER.txt  Sunshine GPL-3.0 源码获取方式
     TAILSCALE-NOTICE.txt       Tailscale 说明（下载安装、BSD-3-Clause）
@@ -46,10 +46,10 @@ installer/
 
 ## 构建流程（CI，见 `.github/workflows/build.yml`）
 
-1. CI 执行 Flutter 分析、启动器和配对伴侣测试，以及激活服务测试。
-2. Windows 构建启动器和配对伴侣，下载并校验 Moonlight、Sunshine、Tailscale，生成 `vendor/MANIFEST.md`。Tailscale 不随包分发；详见 `VERSIONS.md`。
+1. CI 执行 Flutter 分析、启动器测试（含配对逻辑）、配对模块自身测试和激活服务测试。
+2. Windows 构建启动器和配对组件 EXE，下载并校验 Moonlight、Sunshine、Tailscale，生成 `vendor/MANIFEST.md`。Tailscale 不随包分发；详见 `VERSIONS.md`。
 3. `installer/scripts/build-installers.ps1` 从启动器 `pubspec.yaml` 读取版本，编译两个 `.iss`，输出到 `installer/dist/`。CI 检查组件安装失败、通用版安装与卸载，以及安装后的完整版本。
-4. Android 两包使用同一签名身份，CI 核对包名、版本号和证书。非发布构建没有发布密钥时可以生成调试包；标签发布没有发布密钥时会失败。
-5. 通过验收后，符合版本要求的 `v*` 标签构建才生成 GitHub Release。附件含 Windows 安装器及便携包、两份 APK、配对伴侣源码包、激活服务和密钥工具。
+4. Android 只构建一个 APK（启动器 + 内嵌配对模块）。CI 核对包名、版本号、唯一性和签名；非发布构建没有发布密钥时可以生成调试包；标签发布没有发布密钥时会失败。
+5. 通过验收后，符合版本要求的 `v*` 标签构建才生成 GitHub Release。附件含 Windows 安装器及便携包、一个 Android APK、整包对应源码 `LULU-Remote-Source.zip`、激活服务和密钥工具。
 
 本地开发构建见 `launcher/BUILD.md`。涉及物理双屏、真实组件就绪或 Android 串流的检查，使用 `docs/unified-device-acceptance.md` 的步骤另行完成。Windows 安装器未做代码签名，可能触发 SmartScreen；请先核对下载来源与校验值。

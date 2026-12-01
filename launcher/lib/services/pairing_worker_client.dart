@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
+import 'pairing_in_process.dart';
 
 import '../models/device.dart';
 import 'secure_store.dart';
@@ -40,7 +40,7 @@ class PairingFailure implements Exception {
 typedef PairingExchange = Stream<String> Function(String request);
 typedef PairingRequest = ({String id, String name, String address});
 
-/// The launcher side of the local IPC protocol. Identity and per-host secrets
+/// The launcher side of the versioned pairing protocol. Identity and per-host secrets
 /// continue to use the same system secure storage keys as earlier versions.
 class PairingWorkerClient {
   PairingWorkerClient({SecureStore? secureStore, PairingExchange? exchange})
@@ -187,7 +187,7 @@ class PairingWorkerClient {
 
   static Stream<String> _platformExchange(String request) async* {
     if (Platform.isAndroid) {
-      yield* _AndroidPairingTransport.exchange(request);
+      yield* exchangeInProcess(request);
       return;
     }
     if (!Platform.isWindows) {
@@ -216,48 +216,5 @@ Stream<String> exchangeWithPairingExecutable(
   } finally {
     worker.kill();
     await worker.exitCode;
-  }
-}
-
-class _AndroidPairingTransport {
-  static const _channel = MethodChannel('lulu.remote/pairing_worker');
-  static final _requests = <int, StreamController<String>>{};
-  static int _nextId = 0;
-  static bool _initialized = false;
-
-  static Stream<String> exchange(String request) async* {
-    if (!_initialized) {
-      _channel.setMethodCallHandler(_onMessage);
-      _initialized = true;
-    }
-    final id = ++_nextId;
-    final replies = StreamController<String>();
-    _requests[id] = replies;
-    try {
-      await _channel
-          .invokeMethod<void>('start', {'id': id, 'request': request});
-      yield* replies.stream;
-    } on PlatformException catch (error) {
-      if (error.code == 'worker_unavailable') {
-        throw const PairingFailure('请安装同一版本的 LULU Android 配对组件，然后重试。');
-      }
-      rethrow;
-    } finally {
-      _requests.remove(id);
-      unawaited(replies.close());
-      await _channel.invokeMethod<void>('stop', {'id': id});
-    }
-  }
-
-  static Future<void> _onMessage(MethodCall call) async {
-    final arguments = call.arguments as Map<dynamic, dynamic>;
-    final replies = _requests[arguments['id']];
-    if (replies == null || replies.isClosed) return;
-    switch (call.method) {
-      case 'reply':
-        replies.add(arguments['reply'] as String);
-      case 'finished':
-        unawaited(replies.close());
-    }
   }
 }
