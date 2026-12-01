@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.lulu.remote.stream
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Zero-copy hardware video decoder rendering Moonlight Annex-B units directly
+ * onto a [Surface].
+ */
+class HardwareVideoDecoder(
+    private val onVideoSize: (width: Int, height: Int) -> Unit,
+    private val onFirstFrame: () -> Unit
+) {
+    companion object {
+        private const val TAG = "LuluVideoDecoder"
+
+        fun detectSupportedVideoFormats(): Int {
+            var mask = MoonlightBridge.VIDEO_FORMAT_H264
+            if (hasHardwareDecoder(MediaFormat.MIMETYPE_VIDEO_HEVC)) {
+                mask = mask or MoonlightBridge.VIDEO_FORMAT_H265
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                hasHardwareDecoder(MediaFormat.MIMETYPE_VIDEO_AV1)
+            ) {
+                mask = mask or MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8
+            }
+            return mask
+        }
+
+        private fun hasHardwareDecoder(mime: String): Boolean {
+            return try {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                list.codecInfos.any { info ->
+                    !info.isEncoder &&
+                        !isSoftwareOnly(info) &&
+                        info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        private fun isSoftwareOnly(info: MediaCodecInfo): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return info.isSoftwareOnly
+            }
+            val name = info.name.lowercase()
+            return name.startsWith("omx.google.") ||
+                name.startsWith("c2.android.") ||
+                name.contains("sw")
+        }
+
+        private fun mimeForFormat(videoFormat: Int): String = when {
+            (videoFormat and MoonlightBridge.VIDEO_FORMAT_MASK_AV1) != 0 ->
+                MediaFormat.MIMETYPE_VIDEO_AV1
+            (videoFormat and MoonlightBridge.VIDEO_FORMAT_MASK_H265) != 0 ->
+                MediaFormat.MIMETYPE_VIDEO_HEVC
+            else -> MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+
+        fun codecLabelForFormat(videoFormat: Int): String = when {
+            (videoFormat and MoonlightBridge.VIDEO_FORMAT_MASK_AV1) != 0 -> "AV1"
+            (videoFormat and MoonlightBridge.VIDEO_FORMAT_MASK_H265) != 0 -> "H.265 / HEVC"
+            else -> "H.264 / AVC"
+        }
+    }
+
+    private val lock = Any()
+    @Volatile private var surface: Surface? = null
+    private var codec: MediaCodec? = null
+    private var drainThread: Thread? = null
+    private val running = AtomicBoolean(false)
+    private val firstFrameDelivered = AtomicBoolean(false)
+
+    @Volatile var activeCodecName: String = ""
+        private set
+    @Volatile var activeCodecLabel: String = "H.264"
+        private set
+    @Volatile var configuredWidth: Int = 0
+        private set
+    @Volatile var configuredHeight: Int = 0
+        private set
+
+    private var activeVideoFormat: Int = MoonlightBridge.VIDEO_FORMAT_H264
+    private var activeRedrawRate: Int = 60
+
+    private val framesRenderedInWindow = AtomicInteger(0)
+    private val windowStartMs = AtomicLong(0L)
+    @Volatile var currentFps: Int = 0
+        private set
+    @Volatile var lastDecodeLatencyMs: Double = 0.0
+        private set
+
+    fun attachSurface(newSurface: Surface?) {
+        val needsIdr: Boolean
+        synchronized(lock) {
+            surface = newSurface
+            val currentCodec = codec
+            if (currentCodec != null && newSurface != null && newSurface.isValid && running.get()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        currentCodec.setOutputSurface(newSurface)
+                        needsIdr = true
+                    } catch (e: Exception) {
+                        Log.w(TAG, "setOutputSurface failed, reconfiguring decoder", e)
+                        recreateCodecLocked()
+                        needsIdr = true
+                    }
+                } else {
+                    recreateCodecLocked()
+                    needsIdr = true
+                }
+            } else if (currentCodec == null && newSurface != null && newSurface.isValid && running.get()) {
+                recreateCodecLocked()
+                needsIdr = true
+            } else {
+                needsIdr = false
+            }
+        }
+        if (needsIdr) {
+            MoonlightBridge.nativeRequestIdrFrame()
+        }
+    }
+
+    fun setup(videoFormat: Int, width: Int, height: Int, redrawRate: Int): Int {
+        synchronized(lock) {
+            activeVideoFormat = videoFormat
+            configuredWidth = width
+            configuredHeight = height
+            activeRedrawRate = redrawRate.coerceAtLeast(30)
+            activeCodecLabel = codecLabelForFormat(videoFormat)
+            firstFrameDelivered.set(false)
+            windowStartMs.set(SystemClock.elapsedRealtime())
+            framesRenderedInWindow.set(0)
+            currentFps = 0
+        }
+        onVideoSize(width, height)
+        return 0
+    }
+
+    fun start() {
+        synchronized(lock) {
+            if (running.getAndSet(true)) return
+            if (surface != null && surface!!.isValid) {
+                recreateCodecLocked()
+            }
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        synchronized(lock) {
+            releaseCodecLocked()
+        }
+    }
+
+    fun cleanup() {
+        stop()
+    }
+
+    fun submitDecodeUnit(
+        data: ByteArray,
+        length: Int,
+        frameType: Int,
+        presentationTimeUs: Long
+    ): Int {
+        if (!running.get()) return MoonlightBridge.DR_OK
+        val active = synchronized(lock) {
+            if (codec == null && surface != null && surface!!.isValid) {
+                recreateCodecLocked()
+            }
+            codec
+        } ?: return MoonlightBridge.DR_NEED_IDR
+
+        return try {
+            val inputIndex = active.dequeueInputBuffer(10_000)
+            if (inputIndex < 0) {
+                return MoonlightBridge.DR_NEED_IDR
+            }
+            val inputBuffer = active.getInputBuffer(inputIndex)
+                ?: return MoonlightBridge.DR_NEED_IDR
+            inputBuffer.clear()
+            if (inputBuffer.remaining() < length) {
+                active.queueInputBuffer(inputIndex, 0, 0, 0, 0)
+                return MoonlightBridge.DR_NEED_IDR
+            }
+            inputBuffer.put(data, 0, length)
+            val flags = if (frameType == MoonlightBridge.FRAME_TYPE_IDR) {
+                MediaCodec.BUFFER_FLAG_KEY_FRAME
+            } else {
+                0
+            }
+            val enqueueTimeUs = SystemClock.elapsedRealtimeNanos() / 1000L
+            active.queueInputBuffer(inputIndex, 0, length, enqueueTimeUs, flags)
+            MoonlightBridge.DR_OK
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Decoder state lost on submit, requesting IDR", e)
+            synchronized(lock) {
+                if (running.get()) recreateCodecLocked()
+            }
+            MoonlightBridge.DR_NEED_IDR
+        }
+    }
+
+    private fun recreateCodecLocked() {
+        releaseCodecLocked()
+        val targetSurface = surface
+        if (targetSurface == null || !targetSurface.isValid || configuredWidth <= 0 || configuredHeight <= 0) {
+            return
+        }
+        val mime = mimeForFormat(activeVideoFormat)
+        try {
+            val instance = createPreferredDecoder(mime)
+            activeCodecName = instance.name
+            val format = MediaFormat.createVideoFormat(mime, configuredWidth, configuredHeight)
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, activeRedrawRate)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                format.setInteger(MediaFormat.KEY_PRIORITY, 0) // real-time
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            }
+            instance.configure(format, targetSurface, null, 0)
+            instance.start()
+            codec = instance
+            drainThread = Thread({ drainLoop(instance) }, "LuluVideoDrain").apply {
+                priority = Thread.MAX_PRIORITY
+                start()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize hardware video decoder for $mime", e)
+            releaseCodecLocked()
+        }
+    }
+
+    private fun createPreferredDecoder(mime: String): MediaCodec {
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val hardware = list.codecInfos.firstOrNull { info ->
+            !info.isEncoder &&
+                !isSoftwareOnly(info) &&
+                info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+        }
+        return if (hardware != null) {
+            MediaCodec.createByCodecName(hardware.name)
+        } else {
+            MediaCodec.createDecoderByType(mime)
+        }
+    }
+
+    private fun drainLoop(instance: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        while (running.get() && codec === instance) {
+            try {
+                val outIndex = instance.dequeueOutputBuffer(info, 16_000)
+                when {
+                    outIndex >= 0 -> {
+                        val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
+                        val latencyMs = (nowUs - info.presentationTimeUs) / 1000.0
+                        if (latencyMs in 0.0..500.0) {
+                            lastDecodeLatencyMs = latencyMs
+                        }
+                        instance.releaseOutputBuffer(outIndex, true)
+                        recordFrameRendered()
+                    }
+                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val fmt = instance.outputFormat
+                        val w = fmt.getInteger(MediaFormat.KEY_WIDTH)
+                        val h = fmt.getInteger(MediaFormat.KEY_HEIGHT)
+                        if (w > 0 && h > 0) {
+                            configuredWidth = w
+                            configuredHeight = h
+                            onVideoSize(w, h)
+                        }
+                    }
+                }
+            } catch (_: IllegalStateException) {
+                break
+            }
+        }
+    }
+
+    private fun recordFrameRendered() {
+        if (firstFrameDelivered.compareAndSet(false, true)) {
+            onFirstFrame()
+        }
+        val count = framesRenderedInWindow.incrementAndGet()
+        val now = SystemClock.elapsedRealtime()
+        val start = windowStartMs.get()
+        val elapsed = now - start
+        if (elapsed >= 1000L && windowStartMs.compareAndSet(start, now)) {
+            currentFps = ((count * 1000L) / elapsed).toInt()
+            framesRenderedInWindow.set(0)
+        }
+    }
+
+    private fun releaseCodecLocked() {
+        val oldCodec = codec
+        codec = null
+        val oldThread = drainThread
+        drainThread = null
+        if (oldCodec != null) {
+            try {
+                oldCodec.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                oldCodec.release()
+            } catch (_: Exception) {
+            }
+        }
+        if (oldThread != null && oldThread !== Thread.currentThread()) {
+            try {
+                oldThread.join(300)
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+}
