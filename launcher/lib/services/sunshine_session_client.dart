@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:xml/xml.dart';
+
+import '../models/device.dart';
+import '../models/quality_preset.dart';
+import 'secure_store.dart';
+
+/// Negotiated parameters passed to the native Moonlight streaming engine.
+class SunshineStreamSession {
+  const SunshineStreamSession({
+    required this.device,
+    required this.appId,
+    required this.appVersion,
+    required this.gfeVersion,
+    required this.rtspSessionUrl,
+    required this.serverCodecModeSupport,
+    required this.httpsPort,
+    required this.riKeyHex,
+    required this.riKeyId,
+    required this.preset,
+    required this.resumed,
+  });
+
+  final Device device;
+  final int appId;
+  final String appVersion;
+  final String? gfeVersion;
+  final String? rtspSessionUrl;
+  final int serverCodecModeSupport;
+  final int httpsPort;
+  final String riKeyHex;
+  final int riKeyId;
+  final QualityPreset preset;
+  final bool resumed;
+
+  Map<String, Object?> toNativeArgs({
+    required bool savePreview,
+    String? previewPath,
+  }) =>
+      {
+        'deviceId': device.id,
+        'deviceName': device.displayName,
+        'address': device.meshAddress,
+        'appId': appId,
+        'appVersion': appVersion,
+        if (gfeVersion != null) 'gfeVersion': gfeVersion,
+        if (rtspSessionUrl != null) 'rtspSessionUrl': rtspSessionUrl,
+        'serverCodecModeSupport': serverCodecModeSupport,
+        'width': preset.width,
+        'height': preset.height,
+        'fps': preset.fps,
+        'bitrateKbps': preset.bitrateKbps,
+        'riKeyHex': riKeyHex,
+        'riKeyId': riKeyId,
+        'savePreview': savePreview,
+        if (previewPath != null) 'previewPath': previewPath,
+      };
+}
+
+class SunshineSessionException implements Exception {
+  const SunshineSessionException(this.message, {this.needsPairing = false});
+
+  final String message;
+  final bool needsPairing;
+
+  @override
+  String toString() => message;
+}
+
+typedef XmlFetcher = Future<XmlDocument> Function(Uri uri);
+
+/// Negotiates Sunshine /serverinfo, /applist, /launch, /resume and /cancel
+/// over mutual TLS using LULU's own paired client identity in [SecureStore].
+class SunshineSessionClient {
+  SunshineSessionClient({
+    SecureStore? secureStore,
+    Random? random,
+  })  : _secureStore = secureStore ?? SecureStore(),
+        _random = random ?? Random.secure();
+
+  final SecureStore _secureStore;
+  final Random _random;
+
+  // Stereo 2-channel mask: (0x3 << 16) | 2 = 196610
+  static const int _stereoSurroundAudioInfo = 196610;
+
+  Future<SunshineStreamSession> startOrResume({
+    required Device device,
+    required QualityPreset preset,
+    String extraQueryParameters = '',
+    XmlFetcher? plainFetcherOverride,
+    XmlFetcher? tlsFetcherOverride,
+  }) async {
+    final certPem = await _secureStore.readClientCertPem();
+    final keyPem = await _secureStore.readClientKeyPem();
+    final uniqueId = await _secureStore.readUniqueId();
+    final serverCertHex = await _secureStore.readServerCertHex(device.id);
+
+    if (certPem == null ||
+        certPem.isEmpty ||
+        keyPem == null ||
+        keyPem.isEmpty ||
+        uniqueId == null ||
+        uniqueId.isEmpty ||
+        serverCertHex == null ||
+        serverCertHex.isEmpty) {
+      throw const SunshineSessionException(
+        '尚未在强哥远程内完成与这台电脑的配对，请先完成一次配对。',
+        needsPairing: true,
+      );
+    }
+
+    final serverCertDer = _hexDecode(serverCertHex);
+    HttpClient? plainClient;
+    HttpClient? tlsClient;
+    try {
+      final plainGet = plainFetcherOverride ??
+          ((Uri uri) {
+            plainClient ??= HttpClient()..findProxy = (_) => 'DIRECT';
+            return _getXml(plainClient!, uri);
+          });
+      final tlsGet = tlsFetcherOverride ??
+          ((Uri uri) {
+            tlsClient ??= _createTlsClient(
+              certPem: certPem,
+              keyPem: keyPem,
+              serverCertDer: serverCertDer,
+            );
+            return _getXml(tlsClient!, uri);
+          });
+
+      // 1. Probe plaintext /serverinfo for HttpsPort first (Sunshine may run
+      //    on a non-default port offset).
+      final plainInfo = await plainGet(
+        Uri.parse('${device.nvhttpBase}/serverinfo')
+            .replace(queryParameters: {'uniqueid': uniqueId}),
+      );
+      final httpsPort =
+          int.tryParse(_xmlText(plainInfo, 'HttpsPort') ?? '') ??
+              (device.sunshinePort - 5);
+
+      // 2. Fetch authenticated /serverinfo over mutual TLS.
+      final infoUri = Uri(
+        scheme: 'https',
+        host: device.meshAddress,
+        port: httpsPort,
+        path: '/serverinfo',
+        queryParameters: {'uniqueid': uniqueId},
+      );
+      final tlsInfo = await tlsGet(infoUri);
+      final pairStatus = _xmlText(tlsInfo, 'PairStatus');
+      if (pairStatus != '1') {
+        throw const SunshineSessionException(
+          '对方电脑尚未信任本机证书，请重新配对。',
+          needsPairing: true,
+        );
+      }
+
+      final appVersion = _xmlText(tlsInfo, 'appversion');
+      if (appVersion == null || appVersion.isEmpty) {
+        throw const SunshineSessionException('对方电脑未返回有效版本号，请检查 Sunshine 状态。');
+      }
+      final gfeVersion = _xmlText(tlsInfo, 'GfeVersion');
+      final codecSupport =
+          int.tryParse(_xmlText(tlsInfo, 'ServerCodecModeSupport') ?? '') ?? 1;
+      final currentGame =
+          int.tryParse(_xmlText(tlsInfo, 'currentgame') ?? '') ?? 0;
+
+      // 3. Resolve AppId if missing.
+      var appId = device.appId;
+      if (appId == null || appId <= 0) {
+        appId = await _resolveAppId(
+          tlsGet: tlsGet,
+          device: device,
+          httpsPort: httpsPort,
+          uniqueId: uniqueId,
+        );
+      }
+      if (appId == null || appId <= 0) {
+        throw SunshineSessionException(
+          '在「${device.displayName}」上找不到应用「${device.appName}」，请检查 Sunshine 应用列表。',
+        );
+      }
+
+      // 4. Generate per-session AES key & IV id for encrypted input/media.
+      final riKeyBytes =
+          Uint8List.fromList(List.generate(16, (_) => _random.nextInt(256)));
+      final riKeyHex = _hexEncode(riKeyBytes);
+      final riKeyId = _random.nextInt(0x7fffffff) + 1;
+
+      final resuming = currentGame != 0 && currentGame == appId;
+      final actionPath = resuming ? '/resume' : '/launch';
+
+      final queryParams = <String, String>{
+        'uniqueid': uniqueId,
+        'appid': '$appId',
+        'mode': '${preset.width}x${preset.height}x${preset.fps}',
+        'additionalStates': '1',
+        'sops': '0',
+        'rikey': riKeyHex,
+        'rikeyid': '$riKeyId',
+        'localAudioPlayMode': '0',
+        'surroundAudioInfo': '$_stereoSurroundAudioInfo',
+        'remoteControllersBitmap': '0',
+        'gcmap': '0',
+        'gcpersist': '0',
+      };
+      _appendExtraQuery(queryParams, extraQueryParameters);
+
+      final launchUri = Uri(
+        scheme: 'https',
+        host: device.meshAddress,
+        port: httpsPort,
+        path: actionPath,
+        queryParameters: queryParams,
+      );
+      final launchDoc = await tlsGet(launchUri);
+      final statusCode = launchDoc.rootElement.getAttribute('status_code');
+      if (statusCode != '200') {
+        final msg = _xmlText(launchDoc, 'status_message') ??
+            launchDoc.rootElement.getAttribute('status_message') ??
+            '未知错误';
+        throw SunshineSessionException('启动远程会话失败：$msg');
+      }
+
+      final sessionUrl = _xmlText(launchDoc, 'sessionUrl0');
+      return SunshineStreamSession(
+        device: device,
+        appId: appId,
+        appVersion: appVersion,
+        gfeVersion: gfeVersion,
+        rtspSessionUrl:
+            (sessionUrl == null || sessionUrl.isEmpty) ? null : sessionUrl,
+        serverCodecModeSupport: codecSupport,
+        httpsPort: httpsPort,
+        riKeyHex: riKeyHex,
+        riKeyId: riKeyId,
+        preset: preset,
+        resumed: resuming,
+      );
+    } on SunshineSessionException {
+      rethrow;
+    } on HandshakeException {
+      throw const SunshineSessionException(
+        '安全证书校验失败，对方电脑可能重装了 Sunshine，请重新配对。',
+        needsPairing: true,
+      );
+    } on SocketException catch (e) {
+      throw SunshineSessionException('无法连接到「${device.displayName}」：${e.message}');
+    } on FormatException {
+      throw const SunshineSessionException('本地保存的配对证书格式异常，请重新配对。',
+          needsPairing: true);
+    } finally {
+      plainClient?.close(force: true);
+      tlsClient?.close(force: true);
+    }
+  }
+
+  Future<void> cancelSession({
+    required Device device,
+    int? httpsPort,
+    XmlFetcher? tlsFetcherOverride,
+  }) async {
+    final certPem = await _secureStore.readClientCertPem();
+    final keyPem = await _secureStore.readClientKeyPem();
+    final uniqueId = await _secureStore.readUniqueId();
+    final serverCertHex = await _secureStore.readServerCertHex(device.id);
+    if (certPem == null ||
+        keyPem == null ||
+        uniqueId == null ||
+        serverCertHex == null) {
+      return;
+    }
+    HttpClient? tlsClient;
+    try {
+      final tlsGet = tlsFetcherOverride ??
+          ((Uri uri) {
+            tlsClient ??= _createTlsClient(
+              certPem: certPem,
+              keyPem: keyPem,
+              serverCertDer: _hexDecode(serverCertHex),
+            );
+            return _getXml(tlsClient!, uri);
+          });
+      final uri = Uri(
+        scheme: 'https',
+        host: device.meshAddress,
+        port: httpsPort ?? (device.sunshinePort - 5),
+        path: '/cancel',
+        queryParameters: {'uniqueid': uniqueId},
+      );
+      await tlsGet(uri);
+    } finally {
+      tlsClient?.close(force: true);
+    }
+  }
+
+  Future<int?> _resolveAppId({
+    required XmlFetcher tlsGet,
+    required Device device,
+    required int httpsPort,
+    required String uniqueId,
+  }) async {
+    final uri = Uri(
+      scheme: 'https',
+      host: device.meshAddress,
+      port: httpsPort,
+      path: '/applist',
+      queryParameters: {'uniqueid': uniqueId},
+    );
+    final doc = await tlsGet(uri);
+    int? fallbackId;
+    for (final app in doc.findAllElements('App')) {
+      final title = _childText(app, 'AppTitle');
+      final id = int.tryParse(_childText(app, 'ID') ?? '');
+      if (id == null || id <= 0) continue;
+      fallbackId ??= id;
+      if (title != null &&
+          title.toLowerCase() == device.appName.toLowerCase()) {
+        return id;
+      }
+    }
+    return fallbackId;
+  }
+
+  static void _appendExtraQuery(Map<String, String> target, String extra) {
+    final trimmed = extra.trim();
+    if (trimmed.isEmpty) return;
+    final clean = trimmed.startsWith('&') || trimmed.startsWith('?')
+        ? trimmed.substring(1)
+        : trimmed;
+    for (final pair in clean.split('&')) {
+      if (pair.isEmpty) continue;
+      final eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      final key = Uri.decodeQueryComponent(pair.substring(0, eq));
+      final value = Uri.decodeQueryComponent(pair.substring(eq + 1));
+      target.putIfAbsent(key, () => value);
+    }
+  }
+
+  HttpClient _createTlsClient({
+    required String certPem,
+    required String keyPem,
+    required Uint8List serverCertDer,
+  }) {
+    final context = SecurityContext(withTrustedRoots: false);
+    context.useCertificateChainBytes(utf8.encode(certPem));
+    context.usePrivateKeyBytes(utf8.encode(keyPem));
+    final client = HttpClient(context: context)..findProxy = (_) => 'DIRECT';
+    final expectedDigest = sha256.convert(serverCertDer).bytes;
+    client.badCertificateCallback = (cert, _, __) {
+      final actual = sha256.convert(cert.der).bytes;
+      return _bytesEqual(actual, expectedDigest);
+    };
+    return client;
+  }
+
+  Future<XmlDocument> _getXml(HttpClient client, Uri uri) async {
+    final request =
+        await client.getUrl(uri).timeout(const Duration(seconds: 8));
+    request.followRedirects = false;
+    request.persistentConnection = false;
+    final response =
+        await request.close().timeout(const Duration(seconds: 12));
+    final body = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw SunshineSessionException(
+        '对方电脑返回 HTTP ${response.statusCode}，请确认 Sunshine 正常运行。',
+      );
+    }
+    try {
+      return XmlDocument.parse(body);
+    } on XmlParserException {
+      throw const SunshineSessionException('对方电脑返回的会话响应格式异常。');
+    }
+  }
+
+  static String? _xmlText(XmlDocument doc, String tag) {
+    final nodes = doc.findAllElements(tag);
+    return nodes.isEmpty ? null : nodes.first.innerText.trim();
+  }
+
+  static String? _childText(XmlElement parent, String tag) {
+    final nodes = parent.findElements(tag);
+    return nodes.isEmpty ? null : nodes.first.innerText.trim();
+  }
+
+  static String _hexEncode(Uint8List bytes) {
+    final out = StringBuffer();
+    for (final b in bytes) {
+      out.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return out.toString();
+  }
+
+  static Uint8List _hexDecode(String hex) {
+    final clean = hex.trim();
+    if (clean.length.isOdd || clean.isEmpty) {
+      throw const FormatException('Invalid hex length');
+    }
+    final bytes = Uint8List(clean.length ~/ 2);
+    for (var i = 0; i < bytes.length; i++) {
+      bytes[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return bytes;
+  }
+
+  static bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+}
