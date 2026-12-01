@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
 
 /**
  * Dual-mode bottom keyboard inspired by CrossDesk's RemoteKeyboard with
@@ -71,6 +72,7 @@ class DockedRemoteKeyboard(
     private val lettersTab: TextView
     private val symbolsTab: TextView
     private val shortcutStrip: HorizontalScrollView
+    private val shortcutRow: LinearLayout
     private val keyBed: LinearLayout
 
     var isOpen = false
@@ -158,24 +160,15 @@ class DockedRemoteKeyboard(
             leftMargin = dp(4f)
         })
 
+        shortcutRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         shortcutStrip = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
-            val row = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            for (item in defaultShortcuts) {
-                row.addView(
-                    toolbarChip(item.title) {
-                        onSendChord(item.vk, item.modifiers, item.extended)
-                    },
-                    LayoutParams(LayoutParams.WRAP_CONTENT, dp(32f)).apply {
-                        leftMargin = dp(4f)
-                    }
-                )
-            }
-            addView(row)
+            addView(shortcutRow)
         }
+        populateShortcuts(defaultShortcuts)
         toolbar.addView(shortcutStrip, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
             leftMargin = dp(6f)
             rightMargin = dp(6f)
@@ -194,6 +187,57 @@ class DockedRemoteKeyboard(
         addView(keyBed, LayoutParams(LayoutParams.MATCH_PARENT, dp(228f)))
 
         render()
+    }
+
+    fun setCustomShortcutsJson(rawJson: String?) {
+        if (rawJson.isNullOrBlank()) {
+            populateShortcuts(defaultShortcuts)
+            return
+        }
+        val parsed = mutableListOf<ShortcutItem>()
+        try {
+            val array = JSONArray(rawJson)
+            val limit = minOf(array.length(), 16)
+            for (i in 0 until limit) {
+                val obj = array.optJSONObject(i) ?: continue
+                val title = obj.optString("title", "").trim()
+                val vk = obj.optInt("vk", 0)
+                if (title.isEmpty() || vk !in 1..255) continue
+                val modsJson = obj.optJSONArray("modifiers")
+                val mods = mutableListOf<Short>()
+                if (modsJson != null) {
+                    for (m in 0 until modsJson.length()) {
+                        val modVk = modsJson.optInt(m, 0)
+                        if (modVk in 1..255) mods.add(modVk.toShort())
+                    }
+                }
+                parsed.add(
+                    ShortcutItem(
+                        title = title,
+                        vk = vk.toShort(),
+                        modifiers = mods,
+                        extended = obj.optBoolean("extended", false)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            // Fall back to defaults on malformed JSON.
+        }
+        populateShortcuts(if (parsed.isNotEmpty()) parsed else defaultShortcuts)
+    }
+
+    private fun populateShortcuts(items: List<ShortcutItem>) {
+        shortcutRow.removeAllViews()
+        for (item in items) {
+            shortcutRow.addView(
+                toolbarChip(item.title) {
+                    onSendChord(item.vk, item.modifiers, item.extended)
+                },
+                LayoutParams(LayoutParams.WRAP_CONTENT, dp(32f)).apply {
+                    leftMargin = dp(4f)
+                }
+            )
+        }
     }
 
     fun toggle() {

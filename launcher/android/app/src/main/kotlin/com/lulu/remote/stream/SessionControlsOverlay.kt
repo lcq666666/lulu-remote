@@ -43,6 +43,7 @@ class SessionControlsOverlay(
         val connected: Boolean = false,
         val statusText: String = "正在连接…",
         val muted: Boolean = false,
+        val viewOnly: Boolean = false,
         val relativeTouch: Boolean = true,
         val virtualMouseVisible: Boolean = false,
         val pointerCapture: Boolean = false,
@@ -51,6 +52,10 @@ class SessionControlsOverlay(
         val nativeTouch: Boolean = false,
         val supportsNativeTouch: Boolean = false,
         val orientationMode: OrientationMode = OrientationMode.AUTO,
+        val qualityPresetId: String = "office1080",
+        val codecPreference: String = "auto",
+        val connectedGamepads: Int = 0,
+        val hasSavedUnlockSecret: Boolean = false,
         val fps: Int = 0,
         val width: Int = 0,
         val height: Int = 0,
@@ -63,6 +68,7 @@ class SessionControlsOverlay(
     interface Actions {
         fun onToggleKeyboard()
         fun onToggleVirtualMouse()
+        fun onToggleViewOnly()
         fun onToggleRelativeTouch()
         fun onTogglePointerCapture()
         fun onToggleHardwareImeMode()
@@ -70,6 +76,9 @@ class SessionControlsOverlay(
         fun onToggleNativeTouch()
         fun onCycleOrientation()
         fun onToggleMute()
+        fun onSelectQualityPreset(presetId: String)
+        fun onCycleCodecPreference()
+        fun onOneTapUnlock()
         fun onResetZoom()
         fun onSendCtrlAltDel()
         fun onEnterPiP()
@@ -81,6 +90,7 @@ class SessionControlsOverlay(
     private fun dp(v: Float): Int = (v * density).toInt()
 
     private val orb: TextView
+    private val viewOnlyPill: TextView
     private val waitingCard: LinearLayout
     private val waitingText: TextView
     private var shield: View? = null
@@ -127,6 +137,28 @@ class SessionControlsOverlay(
         }
         installOrbDrag()
         addView(orb, LayoutParams(dp(48f), dp(48f)))
+
+        // Top-center subtle Watch-Only pill (M3.2)
+        viewOnlyPill = TextView(context).apply {
+            text = "仅观看模式 · 点击恢复控制"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            visibility = GONE
+            setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(0xCC1E293B.toInt())
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), 0x6693C5FD)
+            }
+            setOnClickListener { actions.onToggleViewOnly() }
+        }
+        addView(
+            viewOnlyPill,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(12f)
+            }
+        )
     }
 
     private val fadeOrbRunnable = Runnable {
@@ -140,6 +172,7 @@ class SessionControlsOverlay(
         state = next
         waitingText.text = next.statusText
         waitingCard.visibility = if (next.connected) GONE else VISIBLE
+        viewOnlyPill.visibility = if (next.connected && next.viewOnly) VISIBLE else GONE
         if (next.connected && !wasConnected) {
             scheduleOrbFade()
         }
@@ -322,6 +355,9 @@ class SessionControlsOverlay(
             Tile(if (state.virtualMouseVisible) "隐藏虚拟鼠" else "虚拟鼠标", state.virtualMouseVisible) {
                 closeMenu(); actions.onToggleVirtualMouse()
             },
+            Tile(if (state.viewOnly) "观看模式·开" else "观看模式", state.viewOnly) {
+                actions.onToggleViewOnly()
+            },
             Tile(if (state.relativeTouch) "触控板模式" else "直接点触", !state.relativeTouch) {
                 actions.onToggleRelativeTouch()
             },
@@ -334,12 +370,20 @@ class SessionControlsOverlay(
             Tile(if (state.muted) "已静音" else "远端声音", !state.muted) {
                 actions.onToggleMute()
             },
-            Tile("输入与画面", false) { rebuildMenu("input") },
+            Tile("画质与输入", false) { rebuildMenu("input") },
             Tile("网络状态", false) { rebuildMenu("network") },
             Tile("重置缩放", false) { closeMenu(); actions.onResetZoom() },
             Tile("画中画", false) { closeMenu(); actions.onEnterPiP() },
             Tile("Ctrl+Alt+Del", false) { closeMenu(); actions.onSendCtrlAltDel() }
         )
+        if (state.hasSavedUnlockSecret) {
+            tiles.add(
+                Tile("一键解锁", false) {
+                    closeMenu()
+                    actions.onOneTapUnlock()
+                }
+            )
+        }
         if (state.supportsNativeTouch) {
             tiles.add(
                 Tile(if (state.nativeTouch) "原生触控·开" else "原生触控", state.nativeTouch) {
@@ -372,6 +416,52 @@ class SessionControlsOverlay(
     }
 
     private fun buildInputPage(body: LinearLayout) {
+        // Clarity preset hot-switch row (M3.1)
+        body.addView(TextView(context).apply {
+            text = "清晰度切换（切换后自动无感重连）"
+            textSize = 12f
+            setTextColor(0xFFB0BCCF.toInt())
+            setPadding(0, 0, 0, dp(6f))
+        })
+        val presetRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = listOf(
+            "smooth720" to "720p",
+            "office1080" to "1080p",
+            "hd1440" to "1440p",
+            "ultra4k" to "4K"
+        )
+        for ((index, pair) in presets.withIndex()) {
+            val (id, label) = pair
+            val lp = LinearLayout.LayoutParams(0, dp(38f), 1f).apply {
+                if (index > 0) leftMargin = dp(5f)
+            }
+            presetRow.addView(
+                buildTileView(Tile(label, state.qualityPresetId == id) {
+                    closeMenu()
+                    actions.onSelectQualityPreset(id)
+                }),
+                lp
+            )
+        }
+        body.addView(presetRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+
+        val codecDisplay = when (state.codecPreference) {
+            "hevc" -> "H.265 / HEVC"
+            "h264" -> "H.264 / AVC"
+            "av1" -> "AV1"
+            else -> "自动协商"
+        }
+        body.addView(buildToggleRow(
+            title = "视频编码器偏好：$codecDisplay",
+            subtitle = "点击切换 自动 → H.265 → H.264 → AV1（重连生效）",
+            active = state.codecPreference != "auto"
+        ) {
+            closeMenu()
+            actions.onCycleCodecPreference()
+        })
+
         body.addView(buildToggleRow(
             title = "蓝牙/外设键盘模式",
             subtitle = if (state.hardwareImeMode)
@@ -395,6 +485,14 @@ class SessionControlsOverlay(
             actions.onToggleZoomedScrollMode()
             rebuildMenu("input")
         })
+
+        if (state.connectedGamepads > 0) {
+            body.addView(buildToggleRow(
+                title = "物理手柄已连接（${state.connectedGamepads} 个）",
+                subtitle = "已自动启用 Xbox/PS 蓝牙手柄直通映射",
+                active = true
+            ) {})
+        }
     }
 
     private fun buildNetworkPage(body: LinearLayout) {

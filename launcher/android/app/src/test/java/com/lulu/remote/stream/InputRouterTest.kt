@@ -159,4 +159,68 @@ class InputRouterTest {
         assertTrue(InputRouter.isPointerDeviceSource(InputRouter.SOURCE_TOUCHPAD, 0))
         assertFalse(InputRouter.isPointerDeviceSource(InputRouter.SOURCE_KEYBOARD, 1))
     }
+
+    @Test
+    fun watchOnlyModeBlocksRemoteKeysWhileAllowingSystemBackAndLocalModals() {
+        val blockedKey = InputRouter.decideKeyRoute(
+            keyCode = KeyEvent.KEYCODE_A,
+            source = InputRouter.SOURCE_KEYBOARD,
+            isHardwareKeyboard = true,
+            hasRemoteMapping = true,
+            localModalFocused = false,
+            remoteEditorAccepting = false,
+            hardwareLocalImeMode = false,
+            isDesktopShortcutKey = false,
+            viewOnlyMode = true
+        )
+        assertEquals(InputRouter.KeyRoute.CONSUME_VIEW_ONLY, blockedKey)
+
+        val systemBack = InputRouter.decideKeyRoute(
+            keyCode = InputRouter.ANDROID_KEYCODE_BACK,
+            source = InputRouter.SOURCE_KEYBOARD,
+            isHardwareKeyboard = false,
+            hasRemoteMapping = false,
+            localModalFocused = false,
+            remoteEditorAccepting = false,
+            hardwareLocalImeMode = false,
+            isDesktopShortcutKey = false,
+            viewOnlyMode = true
+        )
+        assertEquals(InputRouter.KeyRoute.SYSTEM_BACK, systemBack)
+
+        val modalInput = InputRouter.decideKeyRoute(
+            keyCode = KeyEvent.KEYCODE_A,
+            source = InputRouter.SOURCE_KEYBOARD,
+            isHardwareKeyboard = true,
+            hasRemoteMapping = true,
+            localModalFocused = true,
+            remoteEditorAccepting = false,
+            hardwareLocalImeMode = false,
+            isDesktopShortcutKey = false,
+            viewOnlyMode = true
+        )
+        assertEquals(InputRouter.KeyRoute.LOCAL_IME_OR_VIEW, modalInput)
+    }
+
+    @Test
+    fun codecPreferenceMaskResolvesExplicitAndAutoPreferences() {
+        assertEquals(
+            MoonlightBridge.VIDEO_FORMAT_H264,
+            HardwareVideoDecoder.resolveVideoFormatMask("h264", hasHevc = true, hasAv1 = true)
+        )
+        assertEquals(
+            MoonlightBridge.VIDEO_FORMAT_H265 or MoonlightBridge.VIDEO_FORMAT_H264,
+            HardwareVideoDecoder.resolveVideoFormatMask("hevc", hasHevc = true, hasAv1 = true)
+        )
+        assertEquals(
+            MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8 or MoonlightBridge.VIDEO_FORMAT_H264,
+            HardwareVideoDecoder.resolveVideoFormatMask("av1", hasHevc = true, hasAv1 = true)
+        )
+        assertEquals(
+            MoonlightBridge.VIDEO_FORMAT_H264 or
+                MoonlightBridge.VIDEO_FORMAT_H265 or
+                MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8,
+            HardwareVideoDecoder.resolveVideoFormatMask("auto", hasHevc = true, hasAv1 = true)
+        )
+    }
 }

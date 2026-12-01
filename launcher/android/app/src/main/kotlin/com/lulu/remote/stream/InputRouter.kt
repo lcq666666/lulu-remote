@@ -45,6 +45,8 @@ object InputRouter {
         LOCAL_IME_OR_VIEW,
         /** Swallow silently (e.g., spurious mouse-emulated KEYCODE_BACK). */
         CONSUME_AS_MOUSE_BACK,
+        /** Swallow silently while Watch-Only mode is enabled (no remote input sent). */
+        CONSUME_VIEW_ONLY,
         /** Let Activity handle system navigation (e.g., soft back button). */
         SYSTEM_BACK
     }
@@ -67,7 +69,8 @@ object InputRouter {
         localModalFocused: Boolean,
         remoteEditorAccepting: Boolean,
         hardwareLocalImeMode: Boolean,
-        isDesktopShortcutKey: Boolean
+        isDesktopShortcutKey: Boolean,
+        viewOnlyMode: Boolean = false
     ): KeyRoute {
         val fromMouse = (source and SOURCE_MOUSE) == SOURCE_MOUSE ||
             (source and SOURCE_MOUSE_RELATIVE) == SOURCE_MOUSE_RELATIVE
@@ -78,6 +81,9 @@ object InputRouter {
         }
         if (localModalFocused) {
             return KeyRoute.LOCAL_IME_OR_VIEW
+        }
+        if (viewOnlyMode) {
+            return KeyRoute.CONSUME_VIEW_ONLY
         }
         if (!hasRemoteMapping) {
             return KeyRoute.LOCAL_IME_OR_VIEW

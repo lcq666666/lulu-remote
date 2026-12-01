@@ -107,6 +107,14 @@ class StreamInputView(
             releaseAllInputs()
             field = value
         }
+    var viewOnlyMode = false
+        set(value) {
+            if (field == value) return
+            releaseAllInputs()
+            field = value
+            applyPointerCapture()
+            cursorOverlay.invalidate()
+        }
     var pictureInPicture = false
         set(value) {
             if (field == value) return
@@ -189,7 +197,7 @@ class StreamInputView(
 
     fun applyPointerCapture() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        if (pointerCaptureEnabled && !pictureInPicture && hasWindowFocus()) {
+        if (pointerCaptureEnabled && !viewOnlyMode && !pictureInPicture && hasWindowFocus()) {
             requestFocus()
             requestPointerCapture()
         } else if (hasPointerCapture()) {
@@ -282,6 +290,7 @@ class StreamInputView(
 
     override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
         if (pictureInPicture) return false
+        if (viewOnlyMode) return true
         showLocalCursor = false
         cursorOverlay.invalidate()
         val action = event.actionMasked
@@ -311,6 +320,7 @@ class StreamInputView(
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (pictureInPicture) return false
+        if (viewOnlyMode) return true
         val isPointer = InputRouter.isPointerDeviceSource(event.source, event.getToolType(0))
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_SCROLL) {
@@ -341,6 +351,9 @@ class StreamInputView(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (pictureInPicture) return false
+        if (viewOnlyMode) {
+            return handleViewOnlyTouch(event)
+        }
 
         // 1. External hardware mouse / touchpad (BUG-03 / BUG-04 / BUG-07)
         if (InputRouter.isPointerDeviceSource(event.source, event.getToolType(0))) {
@@ -496,6 +509,49 @@ class StreamInputView(
                 0f,
                 MoonlightBridge.LI_ROT_UNKNOWN
             )
+        }
+        return true
+    }
+
+    private fun handleViewOnlyTouch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        val count = event.pointerCount
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                lastTouchY = event.y
+                pinching = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val (fx, fy, span) = computeMultiFocus(event, -1)
+                lastMultiFocusX = fx
+                lastMultiFocusY = fy
+                lastPinchSpan = span
+                pinching = true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (count >= 2) {
+                    val (fx, fy, span) = computeMultiFocus(event, -1)
+                    if (lastPinchSpan > 0f && span > 0f) {
+                        viewport.zoomBy(span / lastPinchSpan, lastMultiFocusX, lastMultiFocusY)
+                        lastPinchSpan = span
+                    }
+                    viewport.panBy(fx - lastMultiFocusX, fy - lastMultiFocusY)
+                    applyViewportTransform()
+                    lastMultiFocusX = fx
+                    lastMultiFocusY = fy
+                } else if (count == 1 && viewport.isZoomed) {
+                    viewport.panBy(event.x - lastTouchX, event.y - lastTouchY)
+                    applyViewportTransform()
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                pinching = false
+                viewport.finishGesture()
+                applyViewportTransform()
+            }
         }
         return true
     }
@@ -831,7 +887,7 @@ class StreamInputView(
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (!showLocalCursor || pictureInPicture || viewport.width <= 0f) return
+            if (!showLocalCursor || viewOnlyMode || pictureInPicture || viewport.width <= 0f) return
             val sx = viewport.screenX(cursorX)
             val sy = viewport.screenY(cursorY)
             canvas.save()

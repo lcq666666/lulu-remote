@@ -24,17 +24,38 @@ class HardwareVideoDecoder(
     companion object {
         private const val TAG = "LuluVideoDecoder"
 
-        fun detectSupportedVideoFormats(): Int {
-            var mask = MoonlightBridge.VIDEO_FORMAT_H264
-            if (hasHardwareDecoder(MediaFormat.MIMETYPE_VIDEO_HEVC)) {
-                mask = mask or MoonlightBridge.VIDEO_FORMAT_H265
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        fun detectSupportedVideoFormats(codecPreference: String = "auto"): Int {
+            val hasHevc = hasHardwareDecoder(MediaFormat.MIMETYPE_VIDEO_HEVC)
+            val hasAv1 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 hasHardwareDecoder(MediaFormat.MIMETYPE_VIDEO_AV1)
-            ) {
-                mask = mask or MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8
+            return resolveVideoFormatMask(codecPreference, hasHevc, hasAv1)
+        }
+
+        /** Pure JVM-testable codec mask resolver matching Sunshine/Moonlight flags. */
+        fun resolveVideoFormatMask(
+            codecPreference: String,
+            hasHevc: Boolean,
+            hasAv1: Boolean
+        ): Int = when (codecPreference.lowercase()) {
+            "h264" -> MoonlightBridge.VIDEO_FORMAT_H264
+            "hevc", "h265" -> if (hasHevc) {
+                MoonlightBridge.VIDEO_FORMAT_H265 or MoonlightBridge.VIDEO_FORMAT_H264
+            } else {
+                MoonlightBridge.VIDEO_FORMAT_H264
             }
-            return mask
+            "av1" -> if (hasAv1) {
+                MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8 or MoonlightBridge.VIDEO_FORMAT_H264
+            } else if (hasHevc) {
+                MoonlightBridge.VIDEO_FORMAT_H265 or MoonlightBridge.VIDEO_FORMAT_H264
+            } else {
+                MoonlightBridge.VIDEO_FORMAT_H264
+            }
+            else -> {
+                var mask = MoonlightBridge.VIDEO_FORMAT_H264
+                if (hasHevc) mask = mask or MoonlightBridge.VIDEO_FORMAT_H265
+                if (hasAv1) mask = mask or MoonlightBridge.VIDEO_FORMAT_AV1_MAIN8
+                mask
+            }
         }
 
         private fun hasHardwareDecoder(mime: String): Boolean {
