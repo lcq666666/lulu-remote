@@ -128,6 +128,7 @@ class MoonlightLauncher {
     bool autoUnlock = false,
     bool hostLocked = false,
     bool canLockHost = false,
+    String? controlCode,
   }) async {
     final reply = await _channel.invokeMapMethod<String, dynamic>(
       'launchBuiltInStream',
@@ -140,6 +141,7 @@ class MoonlightLauncher {
         autoUnlock: autoUnlock,
         hostLocked: hostLocked,
         canLockHost: canLockHost,
+        controlCode: controlCode,
       ),
     );
     return (

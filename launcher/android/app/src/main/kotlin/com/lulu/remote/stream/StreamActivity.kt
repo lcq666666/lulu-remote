@@ -4,6 +4,8 @@ package com.lulu.remote.stream
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -63,6 +65,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         const val EXTRA_AUTO_UNLOCK = "autoUnlock"
         const val EXTRA_HOST_LOCKED = "hostLocked"
         const val EXTRA_CAN_LOCK_HOST = "canLockHost"
+        const val EXTRA_CONTROL_CODE = "controlCode"
 
         const val RESULT_EXTRA_ERROR = "error"
         const val RESULT_EXTRA_PREVIEW_SAVED = "previewSaved"
@@ -99,6 +102,14 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     private var autoUnlock = false
     private var hostLocked = false
     private var canLockHost = false
+    private var hostControl: HostControlBridge? = null
+    private var privacyActive = false
+    private var privacyDismissedByHost = false
+    private var hostCpuPercent = -1
+    private var hostMemUsedMb = 0L
+    private var hostMemTotalMb = 0L
+    private var hostGpuName = ""
+    private var telemetryTickCount = 0
     private var autoUnlockAttempted = false
     private var hardwareImeMode = false
     private var orientationMode = SessionControlsOverlay.OrientationMode.AUTO
@@ -129,6 +140,10 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                     streamView.capturePreviewToFile(File(path))
                 }
             }
+            if (connected && hostControl != null && telemetryTickCount % 5 == 0) {
+                refreshHostControlSnapshot()
+            }
+            telemetryTickCount++
             mainHandler.postDelayed(this, 1000L)
         }
     }
@@ -148,6 +163,11 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         autoUnlock = intent.getBooleanExtra(EXTRA_AUTO_UNLOCK, false)
         hostLocked = intent.getBooleanExtra(EXTRA_HOST_LOCKED, false)
         canLockHost = intent.getBooleanExtra(EXTRA_CAN_LOCK_HOST, false)
+        val controlCode = intent.getStringExtra(EXTRA_CONTROL_CODE).orEmpty()
+        val hostAddr = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+        if (controlCode.isNotEmpty() && hostAddr.isNotEmpty()) {
+            hostControl = HostControlBridge(hostAddress = hostAddr, controlCode = controlCode)
+        }
         val customShortcutsJson = intent.getStringExtra(EXTRA_CUSTOM_SHORTCUTS_JSON)
 
         val width = intent.getIntExtra(EXTRA_WIDTH, 1920)
@@ -321,14 +341,105 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             override fun onOneTapUnlock() {
                 runUnlockSequence(automatic = false)
             }
+            override fun onTogglePrivacyScreen() {
+                val bridge = hostControl ?: return
+                val nextEnabled = !privacyActive
+                Thread({
+                    val status = bridge.setPrivacyEnabled(nextEnabled)
+                    mainHandler.post {
+                        if (stopping.get() || isFinishing) return@post
+                        if (status != null) {
+                            privacyActive = status.active
+                            privacyDismissedByHost = status.dismissedByHost
+                            pushControlsState(MoonlightBridge.getStats())
+                            Toast.makeText(
+                                this@StreamActivity,
+                                if (status.active) "已开启被控端防窥屏" else "已关闭被控端防窥屏",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(this@StreamActivity, "切换防窥屏失败，请确认主机伴侣服务已运行", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }, "LuluPrivacyToggle").start()
+            }
+            override fun onPullClipboard() {
+                val bridge = hostControl ?: return
+                Thread({
+                    val text = bridge.pullClipboard()
+                    mainHandler.post {
+                        if (stopping.get() || isFinishing) return@post
+                        if (text != null) {
+                            val cm = getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("LULU Remote", text))
+                            Toast.makeText(this@StreamActivity, "已拉取远端剪贴板（${text.length} 字）", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this@StreamActivity, "拉取剪贴板失败（请确认对方已开启双向剪贴板）", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }, "LuluClipboardPull").start()
+            }
+            override fun onPushClipboard() {
+                val bridge = hostControl ?: return
+                val cm = getSystemService(ClipboardManager::class.java)
+                val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@StreamActivity)?.toString().orEmpty()
+                if (text.isEmpty()) {
+                    Toast.makeText(this@StreamActivity, "本机剪贴板为空", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                Thread({
+                    val ok = bridge.pushClipboard(text)
+                    mainHandler.post {
+                        if (stopping.get() || isFinishing) return@post
+                        Toast.makeText(
+                            this@StreamActivity,
+                            if (ok) "已推送本机剪贴板到对方电脑" else "推送剪贴板失败（请确认对方已开启双向剪贴板）",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }, "LuluClipboardPush").start()
+            }
+            override fun onAdaptiveResolution() {
+                applyAdaptiveHostResolution()
+            }
+            override fun onRestoreResolution() {
+                val bridge = hostControl ?: return
+                Thread({
+                    val ok = bridge.restoreDisplays()
+                    mainHandler.post {
+                        if (stopping.get() || isFinishing) return@post
+                        Toast.makeText(
+                            this@StreamActivity,
+                            if (ok) "已恢复被控端原始分辨率" else "恢复分辨率失败",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }, "LuluDisplayRestore").start()
+            }
             override fun onResetZoom() = streamView.resetViewport()
             override fun onSendCtrlAltDel() {
                 if (viewOnlyMode) return
-                sendChord(
-                    0x2E,
-                    listOf(KeyCodeMap.VK_LCONTROL, KeyCodeMap.VK_LMENU),
-                    extended = true
-                )
+                val bridge = hostControl
+                if (bridge != null) {
+                    Thread({
+                        val ok = bridge.sendSas()
+                        if (!ok) {
+                            mainHandler.post {
+                                sendChord(
+                                    0x2E,
+                                    listOf(KeyCodeMap.VK_LCONTROL, KeyCodeMap.VK_LMENU),
+                                    extended = true
+                                )
+                            }
+                        }
+                    }, "LuluSendSas").start()
+                } else {
+                    sendChord(
+                        0x2E,
+                        listOf(KeyCodeMap.VK_LCONTROL, KeyCodeMap.VK_LMENU),
+                        extended = true
+                    )
+                }
             }
             override fun onEnterPiP() = tryEnterPictureInPicture()
             override fun onDisconnect() = confirmDisconnect()
@@ -604,6 +715,72 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         handleSystemBack()
     }
 
+    private fun refreshHostControlSnapshot() {
+        val bridge = hostControl ?: return
+        Thread({
+            val privacy = bridge.fetchPrivacyStatus()
+            val hw = bridge.fetchHardware()
+            mainHandler.post {
+                if (stopping.get() || isFinishing) return@post
+                if (privacy != null) {
+                    if (privacyActive && !privacy.active && privacy.dismissedByHost) {
+                        Toast.makeText(this, "被控端已通过快捷键解除防窥屏", Toast.LENGTH_SHORT).show()
+                    }
+                    privacyActive = privacy.active
+                    privacyDismissedByHost = privacy.dismissedByHost
+                }
+                if (hw != null) {
+                    hostCpuPercent = hw.cpuPercent
+                    hostMemUsedMb = hw.memoryUsedMb
+                    hostMemTotalMb = hw.memoryTotalMb
+                    hostGpuName = hw.gpuName
+                }
+                pushControlsState(MoonlightBridge.getStats())
+            }
+        }, "LuluHostTelemetry").start()
+    }
+
+    private fun applyAdaptiveHostResolution() {
+        val bridge = hostControl ?: return
+        val metrics = resources.displayMetrics
+        val longEdge = maxOf(metrics.widthPixels, metrics.heightPixels).coerceIn(1280, 2560)
+        val shortEdge = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(720)
+        val targetRatio = longEdge.toDouble() / shortEdge.toDouble()
+        Thread({
+            val fetched = bridge.fetchDisplays()
+            val primary = fetched?.first?.firstOrNull { it.primary } ?: fetched?.first?.firstOrNull()
+            if (primary == null) {
+                mainHandler.post {
+                    if (!stopping.get() && !isFinishing) {
+                        Toast.makeText(this, "未读取到被控端显示器列表", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return@Thread
+            }
+            val best = primary.modes
+                .filter { it.width >= 1280 && it.height >= 720 && it.width >= it.height }
+                .minByOrNull { mode ->
+                    val ratio = mode.width.toDouble() / mode.height.toDouble()
+                    val dist = kotlin.math.abs(ratio - targetRatio) / targetRatio
+                    val sizePenalty = kotlin.math.abs(mode.width - longEdge) / longEdge.toDouble()
+                    dist * 5.0 + sizePenalty * 0.8
+                }
+            val targetW = best?.width ?: (if (longEdge % 2 == 0) longEdge else longEdge - 1)
+            val targetH = best?.height ?: (if (shortEdge % 2 == 0) shortEdge else shortEdge - 1)
+            val targetHz = best?.refreshHz ?: 60
+            val ok = bridge.setDisplayResolution(primary.deviceName, targetW, targetH, targetHz)
+            mainHandler.post {
+                if (stopping.get() || isFinishing) return@post
+                Toast.makeText(
+                    this,
+                    if (ok) "已自适应切换被控端分辨率至 ${targetW}x${targetH}（断开自动恢复）"
+                    else "被控端不支持切换至 ${targetW}x${targetH}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }, "LuluAdaptiveDisplay").start()
+    }
+
     private fun maybeRunAutoUnlock() {
         if (!autoUnlock || !hostLocked || autoUnlockAttempted || viewOnlyMode) return
         if (unlockSecret.isNullOrEmpty()) return
@@ -843,6 +1020,13 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 codecPreference = codecPreference,
                 connectedGamepads = gamepadMapper.connectedCount,
                 hasSavedUnlockSecret = !unlockSecret.isNullOrEmpty(),
+                hasHostControl = hostControl != null,
+                privacyActive = privacyActive,
+                privacyDismissedByHost = privacyDismissedByHost,
+                hostCpuPercent = hostCpuPercent,
+                hostMemUsedMb = hostMemUsedMb,
+                hostMemTotalMb = hostMemTotalMb,
+                hostGpuName = hostGpuName,
                 fps = videoDecoder.currentFps,
                 width = videoDecoder.configuredWidth,
                 height = videoDecoder.configuredHeight,
@@ -870,6 +1054,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         streamView.releaseAllInputs()
         gamepadMapper.releaseAll()
         unlockSecret = null
+        hostControl = null
         StreamForegroundService.stop(this)
 
         val resultIntent = Intent().apply {
@@ -900,6 +1085,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
 
     override fun onDestroy() {
         unlockSecret = null
+        hostControl = null
         inputManager?.unregisterInputDeviceListener(this)
         inputManager = null
         mainHandler.removeCallbacks(statsTicker)

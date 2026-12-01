@@ -28,6 +28,7 @@ import '../services/wake_on_lan.dart';
 import '../services/wake_relay_service.dart';
 import '../widgets/device_card.dart';
 import '../widgets/file_transfer_dialog.dart';
+import '../widgets/host_control_sheet.dart';
 import '../widgets/lulu_ui.dart';
 import '../widgets/power_settings.dart';
 import '../widgets/shortcut_editor_dialog.dart';
@@ -144,6 +145,26 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _openHostControl(Device device) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => HostControlSheet(
+        device: device,
+        secureStore: _secureStore,
+        onSaveWakeMac: (mac) async {
+          final updated = device.copyWith(wakeMac: mac);
+          await _deviceStore.updateDevice(updated);
+          if (mounted) {
+            setState(() => _devices = [
+                  for (final saved in _devices)
+                    if (saved.id == updated.id) updated else saved,
+                ]);
+          }
+        },
+      ),
+    );
+  }
+
   Future<void> _openUnlockSettings(Device device) async {
     final updated = await showDialog<Device>(
       context: context,
@@ -214,11 +235,13 @@ class _HomeScreenState extends State<HomeScreen> {
         final check = await _measureHostCheck(device);
         if (!mounted) return;
         setState(() => _status[device.id] = check);
-        showLuluSnack(
-            context,
-            check.status == HostStatus.online
-                ? '电脑已上线，可以连接。'
-                : '电脑有过响应，目前远程服务仍未就绪。');
+        if (check.status == HostStatus.online) {
+          showLuluSnack(context, '电脑已上线，正在自动连接…');
+          setState(() => _waking.remove(device.id));
+          unawaited(_connect(device));
+          return;
+        }
+        showLuluSnack(context, '电脑有过响应，目前远程服务仍未就绪。');
       } else if (result == WakeResult.timedOut) {
         showLuluSnack(
             context,
@@ -353,6 +376,7 @@ class _HomeScreenState extends State<HomeScreen> {
         autoUnlock: activeDevice.autoUnlockEnabled,
         hostLocked: hostLocked,
         canLockHost: controlCode != null,
+        controlCode: controlCode,
       );
       if (!mounted) return;
       if (outcome.previewSaved && _savePreviews) {
@@ -1130,6 +1154,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                           ? () => _connect(device,
                                               viewOnly: true)
                                           : null,
+                                      onHostControl: () =>
+                                          _openHostControl(device),
                                       onManageUnlock: () =>
                                           _openUnlockSettings(device),
                                       connectLabel: null,

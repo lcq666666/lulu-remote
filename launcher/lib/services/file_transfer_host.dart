@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'file_transfer_service.dart';
+import 'host_control_service.dart';
 import 'mesh_status_service.dart';
 import 'power_service.dart';
 import 'secure_store.dart';
@@ -35,6 +36,7 @@ class FileTransferHost {
   Future<void> _fileCleanup = Future<void>.value();
   PowerServer? _power;
   SessionControlServer? _sessionControl;
+  HostControlServer? _hostControl;
   WakeRelayServer? _wakeRelay;
   Future<String>? _readingWakeRelayCode;
   static const _wakeTargetsKey = 'qg_wake_targets';
@@ -215,6 +217,8 @@ class FileTransferHost {
     _power = null;
     _sessionControl?.enabled = false;
     _sessionControl = null;
+    _hostControl?.enabled = false;
+    _hostControl = null;
   }
 
   Future<void> _disableCurrent() async {
@@ -273,6 +277,7 @@ class FileTransferHost {
           readLockState: SessionControlServer.readWindowsState,
           lockNow: SessionControlServer.lockWindowsNow,
         );
+        _hostControl = HostControlServer.createWindows(code: powerSecret);
       }
       if (wakeSecret == null) {
         _disableWakeRelay();
@@ -322,6 +327,11 @@ class FileTransferHost {
       } else if (SessionControlServer.handles(request.uri.path)) {
         if (_sessionControl case final session?) {
           unawaited(session.handle(request));
+          return;
+        }
+      } else if (HostControlServer.handles(request.uri.path)) {
+        if (_hostControl case final control?) {
+          unawaited(control.handle(request));
           return;
         }
       } else if (WakeRelayServer.handles(request.uri.path)) {

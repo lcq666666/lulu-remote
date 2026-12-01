@@ -12,6 +12,7 @@ import 'lulu_ui.dart';
 
 enum _DeviceAction {
   watchOnly,
+  hostControl,
   unlockConfig,
   transfer,
   edit,
@@ -33,6 +34,7 @@ class DeviceCard extends StatefulWidget {
       required this.connecting,
       required this.onConnect,
       this.onWatchOnly,
+      this.onHostControl,
       this.onManageUnlock,
       this.connectLabel,
       this.mobile = false,
@@ -56,6 +58,7 @@ class DeviceCard extends StatefulWidget {
   final bool busy;
   final VoidCallback onConnect;
   final VoidCallback? onWatchOnly;
+  final VoidCallback? onHostControl;
   final VoidCallback? onManageUnlock;
   final String? connectLabel;
   final VoidCallback? onTransfer;
@@ -81,6 +84,8 @@ class _DeviceCardState extends State<DeviceCard> {
     switch (action) {
       case _DeviceAction.watchOnly:
         widget.onWatchOnly?.call();
+      case _DeviceAction.hostControl:
+        widget.onHostControl?.call();
       case _DeviceAction.unlockConfig:
         widget.onManageUnlock?.call();
       case _DeviceAction.restart:
@@ -136,6 +141,13 @@ class _DeviceCardState extends State<DeviceCard> {
                         title: const Text('以观看模式连接（仅看不可控）'),
                         onTap: () =>
                             Navigator.pop(context, _DeviceAction.watchOnly),
+                      ),
+                    if (widget.onHostControl != null)
+                      ListTile(
+                        leading: const Icon(Icons.tune_outlined),
+                        title: const Text('主机协作控制（防窥/分辨率/剪贴板/硬件）'),
+                        onTap: () =>
+                            Navigator.pop(context, _DeviceAction.hostControl),
                       ),
                     if (widget.onManageUnlock != null)
                       ListTile(
@@ -228,6 +240,10 @@ class _DeviceCardState extends State<DeviceCard> {
           if (widget.onWatchOnly != null)
             const PopupMenuItem(
                 value: _DeviceAction.watchOnly, child: Text('以观看模式连接')),
+          if (widget.onHostControl != null)
+            const PopupMenuItem(
+                value: _DeviceAction.hostControl,
+                child: Text('主机协作控制（防窥/分辨率/剪贴板）')),
           if (widget.onManageUnlock != null)
             const PopupMenuItem(
                 value: _DeviceAction.unlockConfig, child: Text('锁屏密码与自动解锁')),

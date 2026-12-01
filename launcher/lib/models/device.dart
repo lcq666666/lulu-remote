@@ -147,6 +147,7 @@ class Device {
     NetworkKind? network,
     List<String>? alternateAddresses,
     bool? autoUnlockEnabled,
+    String? wakeMac,
   }) =>
       Device(
         id: id,
@@ -160,7 +161,7 @@ class Device {
         hostUuid: hostUuid ?? this.hostUuid,
         paired: paired ?? this.paired,
         lastSeen: lastSeen,
-        wakeMac: wakeMac,
+        wakeMac: wakeMac ?? this.wakeMac,
         wakeRelayAddress: wakeRelayAddress,
         group: group,
         nickname: nickname,

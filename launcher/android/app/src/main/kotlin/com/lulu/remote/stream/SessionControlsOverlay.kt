@@ -56,6 +56,13 @@ class SessionControlsOverlay(
         val codecPreference: String = "auto",
         val connectedGamepads: Int = 0,
         val hasSavedUnlockSecret: Boolean = false,
+        val hasHostControl: Boolean = false,
+        val privacyActive: Boolean = false,
+        val privacyDismissedByHost: Boolean = false,
+        val hostCpuPercent: Int = -1,
+        val hostMemUsedMb: Long = 0L,
+        val hostMemTotalMb: Long = 0L,
+        val hostGpuName: String = "",
         val fps: Int = 0,
         val width: Int = 0,
         val height: Int = 0,
@@ -79,6 +86,11 @@ class SessionControlsOverlay(
         fun onSelectQualityPreset(presetId: String)
         fun onCycleCodecPreference()
         fun onOneTapUnlock()
+        fun onTogglePrivacyScreen()
+        fun onPullClipboard()
+        fun onPushClipboard()
+        fun onAdaptiveResolution()
+        fun onRestoreResolution()
         fun onResetZoom()
         fun onSendCtrlAltDel()
         fun onEnterPiP()
@@ -376,6 +388,30 @@ class SessionControlsOverlay(
             Tile("画中画", false) { closeMenu(); actions.onEnterPiP() },
             Tile("Ctrl+Alt+Del", false) { closeMenu(); actions.onSendCtrlAltDel() }
         )
+        if (state.hasHostControl) {
+            val privacyLabel = when {
+                state.privacyActive -> "防窥屏·开"
+                state.privacyDismissedByHost -> "防窥已解除"
+                else -> "防窥屏"
+            }
+            tiles.add(
+                Tile(privacyLabel, state.privacyActive) {
+                    actions.onTogglePrivacyScreen()
+                }
+            )
+            tiles.add(
+                Tile("拉剪贴板", false) {
+                    closeMenu()
+                    actions.onPullClipboard()
+                }
+            )
+            tiles.add(
+                Tile("推剪贴板", false) {
+                    closeMenu()
+                    actions.onPushClipboard()
+                }
+            )
+        }
         if (state.hasSavedUnlockSecret) {
             tiles.add(
                 Tile("一键解锁", false) {
@@ -486,6 +522,25 @@ class SessionControlsOverlay(
             rebuildMenu("input")
         })
 
+        if (state.hasHostControl) {
+            body.addView(buildToggleRow(
+                title = "自适应当前屏幕分辨率",
+                subtitle = "按本机屏幕比例自动调整被控端分辨率以消除黑边（断开自动还原）",
+                active = false
+            ) {
+                closeMenu()
+                actions.onAdaptiveResolution()
+            })
+            body.addView(buildToggleRow(
+                title = "恢复被控端原始分辨率",
+                subtitle = "立即将对方显示器切回连接前的分辨率",
+                active = false
+            ) {
+                closeMenu()
+                actions.onRestoreResolution()
+            })
+        }
+
         if (state.connectedGamepads > 0) {
             body.addView(buildToggleRow(
                 title = "物理手柄已连接（${state.connectedGamepads} 个）",
@@ -510,7 +565,7 @@ class SessionControlsOverlay(
         val rtt = if (state.rttMs >= 0) "${state.rttMs} ms" else "—"
         val dec = if (state.decodeLatencyMs > 0.0) String.format("%.1f ms", state.decodeLatencyMs) else "—"
         val loss = String.format("%.2f%%", state.lossPercent)
-        return """
+        val base = """
             分辨率：${state.width} × ${state.height}
             渲染帧率：${state.fps} FPS
             编解码器：${state.codecLabel}
@@ -518,6 +573,12 @@ class SessionControlsOverlay(
             本机解码耗时：$dec
             视频丢包率：$loss
         """.trimIndent()
+        if (!state.hasHostControl || state.hostMemTotalMb <= 0L) return base
+        val cpuText = if (state.hostCpuPercent >= 0) "${state.hostCpuPercent}%" else "—"
+        val memUsedGb = String.format("%.1f", state.hostMemUsedMb / 1024.0)
+        val memTotalGb = String.format("%.1f", state.hostMemTotalMb / 1024.0)
+        val gpuLine = if (state.hostGpuName.isNotEmpty()) "\n被控显卡：${state.hostGpuName}" else ""
+        return "$base\n\n被控主机 CPU：$cpuText\n被控主机内存：$memUsedGb / $memTotalGb GB$gpuLine"
     }
 
     private data class Tile(val label: String, val active: Boolean, val onClick: () -> Unit)

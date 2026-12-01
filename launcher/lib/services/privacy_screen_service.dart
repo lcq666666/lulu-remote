@@ -210,6 +210,56 @@ class PrivacyScreenService {
     if (_curtainId == id) _clearCurtain();
   }
 
+  /// Snapshot of the host privacy curtain state exposed to TCP 47995.
+  Future<({bool active, bool dismissedByHost, PrivacyMode mode, bool? streaming})>
+      remoteStatusSnapshot() async {
+    final settings = _sessionSettings ?? await PrivacySettings.load();
+    return (
+      active: _live,
+      dismissedByHost: _sessionDismissed,
+      mode: settings.mode,
+      streaming: _streaming.value,
+    );
+  }
+
+  /// Allows an authenticated remote controller to turn the privacy curtain
+  /// on/off (or re-arm it after host Ctrl+Alt+P dismissal) during a live stream.
+  Future<bool> setRemoteEnabled(
+    bool enabled, {
+    PrivacyMode? mode,
+  }) {
+    final generation = _generation;
+    return _queueCurtain(() async {
+      if (generation != _generation) return false;
+      final activeStream = await _channel.invokeMethod<bool>('sunshineStreaming');
+      if (generation != _generation) return false;
+      _streaming.value = activeStream;
+      if (!enabled) {
+        _sessionDismissed = true;
+        if (_live) await _hide();
+        return true;
+      }
+      if (activeStream != true) return false;
+      final saved = await PrivacySettings.load();
+      final effectiveMode =
+          mode ?? (saved.mode == PrivacyMode.off ? PrivacyMode.black : saved.mode);
+      if (effectiveMode == PrivacyMode.off) return false;
+      final nextSettings = PrivacySettings(effectiveMode, imagePath: saved.imagePath);
+      _sessionSettings = nextSettings;
+      _sessionDismissed = false;
+      if (_live) {
+        await _channel.invokeMethod<void>('renewPrivacyScreen');
+        return true;
+      }
+      await _show(
+        nextSettings,
+        live: true,
+        id: _sessionCurtainId ??= ++_nextCurtainId,
+      );
+      return _live;
+    });
+  }
+
   void _clearCurtain() {
     _curtainId = null;
     _previewing.value = false;

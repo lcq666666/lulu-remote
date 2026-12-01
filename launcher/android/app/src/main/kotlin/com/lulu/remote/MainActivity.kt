@@ -69,6 +69,7 @@ class MainActivity : FlutterActivity() {
                             putExtra(StreamActivity.EXTRA_AUTO_UNLOCK, call.argument<Boolean>("autoUnlock") ?: false)
                             putExtra(StreamActivity.EXTRA_HOST_LOCKED, call.argument<Boolean>("hostLocked") ?: false)
                             putExtra(StreamActivity.EXTRA_CAN_LOCK_HOST, call.argument<Boolean>("canLockHost") ?: false)
+                            putExtra(StreamActivity.EXTRA_CONTROL_CODE, call.argument<String>("controlCode"))
                         }
                         pendingStreamResult = result
                         @Suppress("DEPRECATION")

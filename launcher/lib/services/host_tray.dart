@@ -9,6 +9,7 @@ import '../models/device.dart';
 import 'auto_lock_service.dart';
 import 'connection_log.dart';
 import 'file_transfer_host.dart';
+import 'host_control_service.dart';
 import 'mesh_status_service.dart';
 import 'pairing_worker_client.dart';
 import 'privacy_screen_service.dart';
@@ -23,6 +24,7 @@ class HostTray {
   static const _channel = MethodChannel('lulu/host_tray');
   final _api = PairingWorkerClient();
   final _autoLock = AutoLockService();
+  final _displayRestore = DisplayRestoreWatcher();
   final _local = Device(id: 'local', name: '本机', meshAddress: 'localhost');
   final _seen = <String, Duration>{};
   final _dismissed = <String>{};
@@ -52,6 +54,7 @@ class HostTray {
     _timer = null;
     _account = null;
     _autoLock.reset();
+    _displayRestore.reset();
     unawaited(ConnectionLog.instance.stop());
     unawaited(FileTransferHost.instance.stop());
     unawaited(PrivacyScreenService.instance.stop());
@@ -111,6 +114,7 @@ class HostTray {
     return PrivacyScreenService.instance.poll(onSample: (sample) async {
       if (_enabled && generation == _generation) {
         unawaited(ConnectionLog.instance.sessionSample(sample));
+        await _displayRestore.onSessionSample(sample);
         await _autoLock.onSessionSample(sample);
       }
     });
