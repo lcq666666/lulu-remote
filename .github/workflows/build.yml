@@ -20,7 +20,7 @@ name: Build LULU Remote installers
 
 on:
   push:
-    branches: [main, codex/gpl-single-apk]
+    branches: [main, codex/gpl-single-apk, 'feat/**']
     tags: ['v*']
   pull_request:
     branches: [main]
