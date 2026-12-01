@@ -18,12 +18,15 @@ import android.util.Rational
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -52,9 +55,20 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         const val EXTRA_RI_KEY_ID = "riKeyId"
         const val EXTRA_SAVE_PREVIEW = "savePreview"
         const val EXTRA_PREVIEW_PATH = "previewPath"
+        const val EXTRA_CODEC_PREFERENCE = "codecPreference"
+        const val EXTRA_QUALITY_PRESET_ID = "qualityPresetId"
+        const val EXTRA_VIEW_ONLY = "viewOnly"
+        const val EXTRA_CUSTOM_SHORTCUTS_JSON = "customShortcutsJson"
+        const val EXTRA_UNLOCK_SECRET = "unlockSecret"
+        const val EXTRA_AUTO_UNLOCK = "autoUnlock"
+        const val EXTRA_HOST_LOCKED = "hostLocked"
+        const val EXTRA_CAN_LOCK_HOST = "canLockHost"
 
         const val RESULT_EXTRA_ERROR = "error"
         const val RESULT_EXTRA_PREVIEW_SAVED = "previewSaved"
+        const val RESULT_EXTRA_RECONNECT_PRESET_ID = "reconnectPresetId"
+        const val RESULT_EXTRA_RECONNECT_CODEC = "reconnectCodec"
+        const val RESULT_EXTRA_LOCK_HOST_ON_EXIT = "lockHostOnExit"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -78,8 +92,30 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     private var deviceName = ""
     private var savePreview = false
     private var previewPath: String? = null
+    private var codecPreference = "auto"
+    private var qualityPresetId = "office1080"
+    private var viewOnlyMode = false
+    private var unlockSecret: String? = null
+    private var autoUnlock = false
+    private var hostLocked = false
+    private var canLockHost = false
+    private var autoUnlockAttempted = false
     private var hardwareImeMode = false
     private var orientationMode = SessionControlsOverlay.OrientationMode.AUTO
+
+    private val gamepadMapper = GamepadMapper { packet ->
+        MoonlightBridge.nativeSendControllerEvent(
+            packet.controllerNumber,
+            packet.activeMask,
+            packet.buttonFlags,
+            packet.leftTrigger,
+            packet.rightTrigger,
+            packet.leftStickX,
+            packet.leftStickY,
+            packet.rightStickX,
+            packet.rightStickY
+        )
+    }
 
     private val statsTicker = object : Runnable {
         override fun run() {
@@ -105,6 +141,14 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         deviceName = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().ifEmpty { "远程电脑" }
         savePreview = intent.getBooleanExtra(EXTRA_SAVE_PREVIEW, false)
         previewPath = intent.getStringExtra(EXTRA_PREVIEW_PATH)
+        codecPreference = intent.getStringExtra(EXTRA_CODEC_PREFERENCE).orEmpty().ifEmpty { "auto" }
+        qualityPresetId = intent.getStringExtra(EXTRA_QUALITY_PRESET_ID).orEmpty().ifEmpty { "office1080" }
+        viewOnlyMode = intent.getBooleanExtra(EXTRA_VIEW_ONLY, false)
+        unlockSecret = intent.getStringExtra(EXTRA_UNLOCK_SECRET)
+        autoUnlock = intent.getBooleanExtra(EXTRA_AUTO_UNLOCK, false)
+        hostLocked = intent.getBooleanExtra(EXTRA_HOST_LOCKED, false)
+        canLockHost = intent.getBooleanExtra(EXTRA_CAN_LOCK_HOST, false)
+        val customShortcutsJson = intent.getStringExtra(EXTRA_CUSTOM_SHORTCUTS_JSON)
 
         val width = intent.getIntExtra(EXTRA_WIDTH, 1920)
         val height = intent.getIntExtra(EXTRA_HEIGHT, 1080)
@@ -122,6 +166,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                     connected = true
                     pushControlsState(MoonlightBridge.getStats())
                     updatePiPParams()
+                    maybeRunAutoUnlock()
                 }
             }
         )
@@ -137,15 +182,21 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         ).apply {
             relativeTouchMode = prefs.getBoolean("relativeTouch", true)
             zoomedTwoFingerScroll = prefs.getBoolean("zoomedTwoFingerScroll", true)
+            viewOnlyMode = this@StreamActivity.viewOnlyMode
             setVideoSize(width, height, fps)
         }
+        gamepadMapper.viewOnlyMode = viewOnlyMode
         rootFrame.addView(
             streamView,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
         virtualMouse = VirtualMouseOverlay(this, streamView).apply {
-            visibility = if (prefs.getBoolean("virtualMouseVisible", false)) View.VISIBLE else View.GONE
+            visibility = if (!viewOnlyMode && prefs.getBoolean("virtualMouseVisible", false)) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
         }
         val dp = resources.displayMetrics.density
         rootFrame.addView(
@@ -170,7 +221,9 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             onVisibilityChanged = {
                 updateKeyboardInset()
             }
-        )
+        ).apply {
+            setCustomShortcutsJson(customShortcutsJson)
+        }
         rootFrame.addView(
             keyboard,
             FrameLayout.LayoutParams(
@@ -181,11 +234,32 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         )
 
         controls = SessionControlsOverlay(this, object : SessionControlsOverlay.Actions {
-            override fun onToggleKeyboard() = keyboard.toggle()
+            override fun onToggleKeyboard() {
+                if (viewOnlyMode) {
+                    Toast.makeText(this@StreamActivity, "当前为观看模式，请先关闭观看模式", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                keyboard.toggle()
+            }
             override fun onToggleVirtualMouse() {
+                if (viewOnlyMode) {
+                    Toast.makeText(this@StreamActivity, "当前为观看模式，请先关闭观看模式", Toast.LENGTH_SHORT).show()
+                    return
+                }
                 val show = virtualMouse.visibility != View.VISIBLE
                 virtualMouse.visibility = if (show) View.VISIBLE else View.GONE
                 prefs.edit().putBoolean("virtualMouseVisible", show).apply()
+                pushControlsState(MoonlightBridge.getStats())
+            }
+            override fun onToggleViewOnly() {
+                viewOnlyMode = !viewOnlyMode
+                streamView.viewOnlyMode = viewOnlyMode
+                gamepadMapper.viewOnlyMode = viewOnlyMode
+                if (viewOnlyMode) {
+                    releaseAllHeldKeys()
+                    keyboard.close()
+                    virtualMouse.visibility = View.GONE
+                }
                 pushControlsState(MoonlightBridge.getStats())
             }
             override fun onToggleRelativeTouch() {
@@ -223,8 +297,33 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 audioRenderer.setMuted(!audioRenderer.isMuted())
                 pushControlsState(MoonlightBridge.getStats())
             }
+            override fun onSelectQualityPreset(presetId: String) {
+                if (presetId == qualityPresetId) return
+                shutdownAndFinish(
+                    errorMessage = null,
+                    reconnectPresetId = presetId,
+                    reconnectCodec = codecPreference
+                )
+            }
+            override fun onCycleCodecPreference() {
+                val next = when (codecPreference) {
+                    "auto" -> "hevc"
+                    "hevc" -> "h264"
+                    "h264" -> "av1"
+                    else -> "auto"
+                }
+                shutdownAndFinish(
+                    errorMessage = null,
+                    reconnectPresetId = qualityPresetId,
+                    reconnectCodec = next
+                )
+            }
+            override fun onOneTapUnlock() {
+                runUnlockSequence(automatic = false)
+            }
             override fun onResetZoom() = streamView.resetViewport()
             override fun onSendCtrlAltDel() {
+                if (viewOnlyMode) return
                 sendChord(
                     0x2E,
                     listOf(KeyCodeMap.VK_LCONTROL, KeyCodeMap.VK_LMENU),
@@ -270,7 +369,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             return
         }
 
-        val supportedFormats = HardwareVideoDecoder.detectSupportedVideoFormats()
+        val supportedFormats = HardwareVideoDecoder.detectSupportedVideoFormats(codecPreference)
         connectionThread = Thread({
             val rc = MoonlightBridge.nativeStartConnection(
                 address,
@@ -299,9 +398,54 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
 
     // --- Hardware & Bluetooth Keyboard Routing (BUG-01 / BUG-02 / BUG-06) ---
 
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (connected && GamepadMapper.isGamepadSource(event.source) && event.actionMasked == MotionEvent.ACTION_MOVE) {
+            val rx = if (event.getAxisValue(MotionEvent.AXIS_RX) != 0f) {
+                event.getAxisValue(MotionEvent.AXIS_RX)
+            } else {
+                event.getAxisValue(MotionEvent.AXIS_Z)
+            }
+            val ry = if (event.getAxisValue(MotionEvent.AXIS_RY) != 0f) {
+                event.getAxisValue(MotionEvent.AXIS_RY)
+            } else {
+                event.getAxisValue(MotionEvent.AXIS_RZ)
+            }
+            val lt = maxOf(
+                event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                event.getAxisValue(MotionEvent.AXIS_BRAKE)
+            )
+            val rt = maxOf(
+                event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                event.getAxisValue(MotionEvent.AXIS_GAS)
+            )
+            if (gamepadMapper.handleMotion(
+                    deviceId = event.deviceId,
+                    leftX = event.getAxisValue(MotionEvent.AXIS_X),
+                    leftY = event.getAxisValue(MotionEvent.AXIS_Y),
+                    rightX = rx,
+                    rightY = ry,
+                    leftTrigger = lt,
+                    rightTrigger = rt,
+                    hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X),
+                    hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+                )
+            ) {
+                return true
+            }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
         val deviceId = event.deviceId
+        if (connected && GamepadMapper.isGamepadSource(event.source) &&
+            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+        ) {
+            if (gamepadMapper.handleKeyEvent(deviceId, keyCode, event.action == KeyEvent.ACTION_DOWN)) {
+                return true
+            }
+        }
         val physicalKey = deviceId to keyCode
 
         if (event.action == KeyEvent.ACTION_UP) {
@@ -354,11 +498,13 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             localModalFocused = isLocalModalFocused(),
             remoteEditorAccepting = keyboard.acceptingIme,
             hardwareLocalImeMode = hardwareImeMode,
-            isDesktopShortcutKey = isDesktopShortcut
+            isDesktopShortcutKey = isDesktopShortcut,
+            viewOnlyMode = viewOnlyMode
         )
 
         return when (route) {
-            InputRouter.KeyRoute.CONSUME_AS_MOUSE_BACK -> true
+            InputRouter.KeyRoute.CONSUME_AS_MOUSE_BACK,
+            InputRouter.KeyRoute.CONSUME_VIEW_ONLY -> true
             InputRouter.KeyRoute.SYSTEM_BACK -> {
                 handleSystemBack()
                 true
@@ -436,6 +582,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             }
         }
         streamView.inputDeviceRemoved(deviceId)
+        gamepadMapper.removeDevice(deviceId)
     }
 
     // --- Navigation, Orientation, PiP & Lifecycle ----------------------------
@@ -457,14 +604,66 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         handleSystemBack()
     }
 
+    private fun maybeRunAutoUnlock() {
+        if (!autoUnlock || !hostLocked || autoUnlockAttempted || viewOnlyMode) return
+        if (unlockSecret.isNullOrEmpty()) return
+        autoUnlockAttempted = true
+        mainHandler.postDelayed({ runUnlockSequence(automatic = true) }, 450L)
+    }
+
+    private fun runUnlockSequence(automatic: Boolean) {
+        val secret = unlockSecret
+        if (secret.isNullOrEmpty() || !connected || stopping.get()) {
+            if (!automatic) {
+                Toast.makeText(this, "未保存锁屏密码，请先在设备设置中保存", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        Toast.makeText(
+            this,
+            if (automatic) "检测到锁屏，正在自动解锁…" else "正在发送保存的锁屏密码…",
+            Toast.LENGTH_SHORT
+        ).show()
+        // Wake lock screen (Space), inject encrypted UTF-8 secret, press Enter.
+        sendChord(0x20, emptyList(), extended = false)
+        mainHandler.postDelayed({
+            if (stopping.get() || !connected) return@postDelayed
+            MoonlightBridge.nativeSendUtf8Text(secret.toByteArray(StandardCharsets.UTF_8))
+            mainHandler.postDelayed({
+                if (stopping.get() || !connected) return@postDelayed
+                sendChord(0x0D, emptyList(), extended = false)
+            }, 140L)
+        }, 650L)
+    }
+
     private fun confirmDisconnect() {
         releaseAllHeldKeys()
         streamView.releaseAllInputs()
-        AlertDialog.Builder(this)
+        gamepadMapper.releaseAll()
+        val builder = AlertDialog.Builder(this)
             .setTitle("断开远程连接？")
             .setMessage("断开后将返回强哥远程设备列表。")
+        var lockCheckBox: CheckBox? = null
+        if (canLockHost) {
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = (20 * resources.displayMetrics.density).toInt()
+                setPadding(pad, 0, pad, 0)
+            }
+            lockCheckBox = CheckBox(this).apply {
+                text = "本次断开后立即锁屏被控电脑"
+            }
+            container.addView(lockCheckBox)
+            builder.setView(container)
+        }
+        builder
             .setNegativeButton("取消", null)
-            .setPositiveButton("断开") { _, _ -> shutdownAndFinish(null) }
+            .setPositiveButton("断开") { _, _ ->
+                shutdownAndFinish(
+                    errorMessage = null,
+                    lockHostOnExit = lockCheckBox?.isChecked == true
+                )
+            }
             .show()
     }
 
@@ -537,6 +736,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         } else {
             releaseAllHeldKeys()
             streamView.releaseAllInputs()
+            gamepadMapper.releaseAll()
         }
     }
 
@@ -630,6 +830,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 connected = connected,
                 statusText = statusOverride ?: if (connected) "已连接" else "正在连接…",
                 muted = audioRenderer.isMuted(),
+                viewOnly = viewOnlyMode,
                 relativeTouch = streamView.relativeTouchMode,
                 virtualMouseVisible = virtualMouse.visibility == View.VISIBLE,
                 pointerCapture = streamView.pointerCaptureEnabled,
@@ -638,6 +839,10 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 nativeTouch = streamView.nativeTouchMode,
                 supportsNativeTouch = stats.supportsPenTouch,
                 orientationMode = orientationMode,
+                qualityPresetId = qualityPresetId,
+                codecPreference = codecPreference,
+                connectedGamepads = gamepadMapper.connectedCount,
+                hasSavedUnlockSecret = !unlockSecret.isNullOrEmpty(),
                 fps = videoDecoder.currentFps,
                 width = videoDecoder.configuredWidth,
                 height = videoDecoder.configuredHeight,
@@ -653,16 +858,32 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         shutdownAndFinish(message)
     }
 
-    private fun shutdownAndFinish(errorMessage: String?) {
+    private fun shutdownAndFinish(
+        errorMessage: String?,
+        reconnectPresetId: String? = null,
+        reconnectCodec: String? = null,
+        lockHostOnExit: Boolean = false
+    ) {
         if (!stopping.compareAndSet(false, true)) return
         mainHandler.removeCallbacks(statsTicker)
         releaseAllHeldKeys()
         streamView.releaseAllInputs()
+        gamepadMapper.releaseAll()
+        unlockSecret = null
         StreamForegroundService.stop(this)
 
         val resultIntent = Intent().apply {
             if (!errorMessage.isNullOrEmpty()) putExtra(RESULT_EXTRA_ERROR, errorMessage)
             putExtra(RESULT_EXTRA_PREVIEW_SAVED, previewCaptured)
+            if (!reconnectPresetId.isNullOrEmpty()) {
+                putExtra(RESULT_EXTRA_RECONNECT_PRESET_ID, reconnectPresetId)
+            }
+            if (!reconnectCodec.isNullOrEmpty()) {
+                putExtra(RESULT_EXTRA_RECONNECT_CODEC, reconnectCodec)
+            }
+            if (lockHostOnExit) {
+                putExtra(RESULT_EXTRA_LOCK_HOST_ON_EXIT, true)
+            }
         }
         setResult(if (errorMessage == null) RESULT_OK else RESULT_CANCELED, resultIntent)
 
@@ -678,6 +899,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     }
 
     override fun onDestroy() {
+        unlockSecret = null
         inputManager?.unregisterInputDeviceListener(this)
         inputManager = null
         mainHandler.removeCallbacks(statsTicker)

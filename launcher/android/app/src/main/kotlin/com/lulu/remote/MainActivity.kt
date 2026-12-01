@@ -61,6 +61,14 @@ class MainActivity : FlutterActivity() {
                             putExtra(StreamActivity.EXTRA_RI_KEY_ID, call.argument<Int>("riKeyId") ?: 1)
                             putExtra(StreamActivity.EXTRA_SAVE_PREVIEW, call.argument<Boolean>("savePreview") ?: false)
                             putExtra(StreamActivity.EXTRA_PREVIEW_PATH, call.argument<String>("previewPath"))
+                            putExtra(StreamActivity.EXTRA_CODEC_PREFERENCE, call.argument<String>("codecPreference") ?: "auto")
+                            putExtra(StreamActivity.EXTRA_QUALITY_PRESET_ID, call.argument<String>("qualityPresetId") ?: "office1080")
+                            putExtra(StreamActivity.EXTRA_VIEW_ONLY, call.argument<Boolean>("viewOnly") ?: false)
+                            putExtra(StreamActivity.EXTRA_CUSTOM_SHORTCUTS_JSON, call.argument<String>("customShortcutsJson"))
+                            putExtra(StreamActivity.EXTRA_UNLOCK_SECRET, call.argument<String>("unlockSecret"))
+                            putExtra(StreamActivity.EXTRA_AUTO_UNLOCK, call.argument<Boolean>("autoUnlock") ?: false)
+                            putExtra(StreamActivity.EXTRA_HOST_LOCKED, call.argument<Boolean>("hostLocked") ?: false)
+                            putExtra(StreamActivity.EXTRA_CAN_LOCK_HOST, call.argument<Boolean>("canLockHost") ?: false)
                         }
                         pendingStreamResult = result
                         @Suppress("DEPRECATION")
@@ -95,11 +103,17 @@ class MainActivity : FlutterActivity() {
             if (callback != null) {
                 val error = data?.getStringExtra(StreamActivity.RESULT_EXTRA_ERROR)
                 val previewSaved = data?.getBooleanExtra(StreamActivity.RESULT_EXTRA_PREVIEW_SAVED, false) ?: false
+                val reconnectPresetId = data?.getStringExtra(StreamActivity.RESULT_EXTRA_RECONNECT_PRESET_ID)
+                val reconnectCodec = data?.getStringExtra(StreamActivity.RESULT_EXTRA_RECONNECT_CODEC)
+                val lockHostOnExit = data?.getBooleanExtra(StreamActivity.RESULT_EXTRA_LOCK_HOST_ON_EXIT, false) ?: false
                 callback.success(
                     mapOf(
                         "ok" to (resultCode == Activity.RESULT_OK && error == null),
                         "error" to error,
-                        "previewSaved" to previewSaved
+                        "previewSaved" to previewSaved,
+                        "reconnectPresetId" to reconnectPresetId,
+                        "reconnectCodec" to reconnectCodec,
+                        "lockHostOnExit" to lockHostOnExit
                     )
                 )
             }

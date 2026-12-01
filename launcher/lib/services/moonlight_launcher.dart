@@ -110,20 +110,45 @@ class MoonlightLauncher {
   }
 
   /// Starts the built-in Android single-APK Moonlight streaming Activity.
-  Future<({bool ok, String? error, bool previewSaved})>
-      launchBuiltInAndroidStream(
+  Future<
+      ({
+        bool ok,
+        String? error,
+        bool previewSaved,
+        String? reconnectPresetId,
+        String? reconnectCodec,
+        bool lockHostOnExit,
+      })> launchBuiltInAndroidStream(
     SunshineStreamSession session, {
     required bool savePreview,
     String? previewPath,
+    bool viewOnly = false,
+    String? customShortcutsJson,
+    String? unlockSecret,
+    bool autoUnlock = false,
+    bool hostLocked = false,
+    bool canLockHost = false,
   }) async {
     final reply = await _channel.invokeMapMethod<String, dynamic>(
       'launchBuiltInStream',
-      session.toNativeArgs(savePreview: savePreview, previewPath: previewPath),
+      session.toNativeArgs(
+        savePreview: savePreview,
+        previewPath: previewPath,
+        viewOnly: viewOnly,
+        customShortcutsJson: customShortcutsJson,
+        unlockSecret: unlockSecret,
+        autoUnlock: autoUnlock,
+        hostLocked: hostLocked,
+        canLockHost: canLockHost,
+      ),
     );
     return (
       ok: reply?['ok'] as bool? ?? false,
       error: reply?['error'] as String?,
       previewSaved: reply?['previewSaved'] as bool? ?? false,
+      reconnectPresetId: reply?['reconnectPresetId'] as String?,
+      reconnectCodec: reply?['reconnectCodec'] as String?,
+      lockHostOnExit: reply?['lockHostOnExit'] as bool? ?? false,
     );
   }
 

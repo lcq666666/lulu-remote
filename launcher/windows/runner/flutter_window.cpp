@@ -192,6 +192,31 @@ void FlutterWindow::HandleTrayCall(
       ::LockWorkStation();
     }
     result->Success();
+  } else if (method == "lockNow") {
+    result->Success(flutter::EncodableValue(::LockWorkStation() != FALSE));
+  } else if (method == "sessionLocked") {
+    HDESK desktop = ::OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!desktop) {
+      // ERROR_ACCESS_DENIED on OpenInputDesktop indicates the secure Winlogon
+      // lock/UAC desktop is active in this interactive session.
+      const DWORD err = ::GetLastError();
+      if (err == ERROR_ACCESS_DENIED) {
+        result->Success(flutter::EncodableValue(true));
+      } else {
+        result->Success();
+      }
+      return;
+    }
+    wchar_t name[128] = {};
+    DWORD needed = 0;
+    const BOOL ok = ::GetUserObjectInformationW(
+        desktop, UOI_NAME, name, sizeof(name), &needed);
+    ::CloseDesktop(desktop);
+    if (!ok) {
+      result->Success();
+      return;
+    }
+    result->Success(flutter::EncodableValue(_wcsicmp(name, L"Default") != 0));
   } else if (method == "wakeLanInterfaces") {
     flutter::EncodableList addresses;
     for (const auto& address : ActiveLanInterfaceAddresses()) {

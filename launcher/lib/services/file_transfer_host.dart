@@ -8,6 +8,7 @@ import 'file_transfer_service.dart';
 import 'mesh_status_service.dart';
 import 'power_service.dart';
 import 'secure_store.dart';
+import 'session_control_service.dart';
 import 'wake_on_lan.dart';
 import 'wake_relay_service.dart';
 
@@ -33,6 +34,7 @@ class FileTransferHost {
   FileTransferServer? _handler;
   Future<void> _fileCleanup = Future<void>.value();
   PowerServer? _power;
+  SessionControlServer? _sessionControl;
   WakeRelayServer? _wakeRelay;
   Future<String>? _readingWakeRelayCode;
   static const _wakeTargetsKey = 'qg_wake_targets';
@@ -211,6 +213,8 @@ class FileTransferHost {
   void _disablePower() {
     _power?.enabled = false;
     _power = null;
+    _sessionControl?.enabled = false;
+    _sessionControl = null;
   }
 
   Future<void> _disableCurrent() async {
@@ -264,6 +268,11 @@ class FileTransferHost {
       } else if (_power?.code != powerSecret) {
         _disablePower();
         _power = PowerServer(code: powerSecret, run: PowerServer.runOnWindows);
+        _sessionControl = SessionControlServer(
+          code: powerSecret,
+          readLockState: SessionControlServer.readWindowsState,
+          lockNow: SessionControlServer.lockWindowsNow,
+        );
       }
       if (wakeSecret == null) {
         _disableWakeRelay();
@@ -308,6 +317,11 @@ class FileTransferHost {
       if (PowerServer.handles(request.uri.path)) {
         if (_power case final power?) {
           unawaited(power.handle(request));
+          return;
+        }
+      } else if (SessionControlServer.handles(request.uri.path)) {
+        if (_sessionControl case final session?) {
+          unawaited(session.handle(request));
           return;
         }
       } else if (WakeRelayServer.handles(request.uri.path)) {

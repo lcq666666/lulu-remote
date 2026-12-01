@@ -43,6 +43,12 @@ class SunshineStreamSession {
   Map<String, Object?> toNativeArgs({
     required bool savePreview,
     String? previewPath,
+    bool viewOnly = false,
+    String? customShortcutsJson,
+    String? unlockSecret,
+    bool autoUnlock = false,
+    bool hostLocked = false,
+    bool canLockHost = false,
   }) =>
       {
         'deviceId': device.id,
@@ -57,10 +63,20 @@ class SunshineStreamSession {
         'height': preset.height,
         'fps': preset.fps,
         'bitrateKbps': preset.bitrateKbps,
+        'codecPreference': preset.codec.name,
+        'qualityPresetId': preset.id,
         'riKeyHex': riKeyHex,
         'riKeyId': riKeyId,
         'savePreview': savePreview,
         if (previewPath != null) 'previewPath': previewPath,
+        'viewOnly': viewOnly,
+        if (customShortcutsJson != null)
+          'customShortcutsJson': customShortcutsJson,
+        if (unlockSecret != null && unlockSecret.isNotEmpty)
+          'unlockSecret': unlockSecret,
+        'autoUnlock': autoUnlock,
+        'hostLocked': hostLocked,
+        'canLockHost': canLockHost,
       };
 }
 

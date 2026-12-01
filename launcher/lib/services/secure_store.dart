@@ -83,13 +83,24 @@ class SecureStore {
   Future<void> writePowerCode(String deviceId, String value) =>
       _storage.write(key: _key('power_code', deviceId), value: value);
 
+  // --- Optional per-host Windows lock-screen unlock credential ---
+  // Stored strictly in OS Keystore / DPAPI; never written to SharedPreferences,
+  // device JSON, logs, or CLI arguments.
+  Future<String?> readUnlockSecret(String deviceId) =>
+      _storage.read(key: _key('unlock_secret', deviceId));
+  Future<void> writeUnlockSecret(String deviceId, String value) =>
+      _storage.write(key: _key('unlock_secret', deviceId), value: value);
+  Future<void> deleteUnlockSecret(String deviceId) =>
+      _storage.delete(key: _key('unlock_secret', deviceId));
+
   Future<void> deleteDeviceSecrets(String deviceId) async {
     for (final name in [
       'server_cert_hex',
       'sunshine_user',
       'sunshine_password',
       'transfer_code',
-      'power_code'
+      'power_code',
+      'unlock_secret',
     ]) {
       await _storage.delete(key: _key(name, deviceId));
     }

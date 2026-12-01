@@ -9,8 +9,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app.dart';
 import '../models/device.dart';
 import '../models/quality_preset.dart';
+import '../models/remote_shortcut.dart';
 import '../services/component_installer.dart';
 import '../services/device_store.dart';
+import '../services/endpoint_selector.dart';
 import '../services/file_transfer_host.dart';
 import '../services/file_transfer_service.dart';
 import '../services/mesh_status_service.dart';
@@ -18,6 +20,9 @@ import '../services/moonlight_launcher.dart';
 import '../services/power_service.dart';
 import '../services/remote_preview_store.dart';
 import '../services/secure_store.dart';
+import '../services/session_control_service.dart';
+import '../services/shortcut_store.dart';
+import '../services/stream_profile_store.dart';
 import '../services/sunshine_session_client.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay_service.dart';
@@ -25,6 +30,8 @@ import '../widgets/device_card.dart';
 import '../widgets/file_transfer_dialog.dart';
 import '../widgets/lulu_ui.dart';
 import '../widgets/power_settings.dart';
+import '../widgets/shortcut_editor_dialog.dart';
+import '../widgets/unlock_secret_dialog.dart';
 import '../widgets/wake_relay_settings.dart';
 import 'add_device_screen.dart';
 import 'pairing_screen.dart';
@@ -66,6 +73,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final _secureStore = SecureStore();
   final _previewStore = RemotePreviewStore.instance;
   final _sunshineSessions = SunshineSessionClient();
+  final _profileStore = StreamProfileStore();
+  final _shortcutStore = ShortcutStore();
+  final _endpointSelector = EndpointSelector();
+  final _sessionControl = const SessionControlClient();
 
   List<Device> _devices = [];
   Map<String, _HostCheck> _status = {};
@@ -73,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _savePreviews = false;
   String? _selectedGroup;
   QualityPreset _preset = QualityPreset.office1080;
+  List<RemoteShortcut> _shortcuts = List<RemoteShortcut>.of(RemoteShortcut.defaults);
   String? _connectingId;
   final _waking = <String>{};
   bool _loading = true;
@@ -100,6 +112,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _load() async {
     final devices = await _deviceStore.load();
     final savePreviews = await _previewStore.isEnabled();
+    final preset = await _profileStore.load();
+    final shortcuts = await _shortcutStore.load();
     final previews = savePreviews
         ? await _previewStore.loadAll(devices.map((device) => device.id))
         : const <String, File>{};
@@ -107,10 +121,46 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _devices = devices;
       _savePreviews = savePreviews;
+      _preset = preset;
+      _shortcuts = shortcuts;
       _previews = previews;
       _loading = false;
     });
     await _refreshStatus();
+  }
+
+  void _updatePreset(QualityPreset next) {
+    setState(() => _preset = next);
+    unawaited(_profileStore.save(next));
+  }
+
+  Future<void> _openShortcutEditor() async {
+    final updated = await showDialog<List<RemoteShortcut>>(
+      context: context,
+      builder: (_) => ShortcutEditorDialog(initial: _shortcuts),
+    );
+    if (mounted && updated != null) {
+      setState(() => _shortcuts = updated);
+    }
+  }
+
+  Future<void> _openUnlockSettings(Device device) async {
+    final updated = await showDialog<Device>(
+      context: context,
+      builder: (_) => UnlockSecretDialog(
+        device: device,
+        secureStore: _secureStore,
+      ),
+    );
+    if (updated == null || !mounted) return;
+    await _deviceStore.updateDevice(updated);
+    if (mounted) {
+      setState(() => _devices = [
+            for (final saved in _devices)
+              if (saved.id == updated.id) updated else saved,
+          ]);
+      _snack('已更新「${updated.displayName}」的锁屏解锁设置。');
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -205,14 +255,22 @@ class _HomeScreenState extends State<HomeScreen> {
     return check;
   }
 
-  Future<void> _connect(Device device) async {
+  Future<void> _connect(Device device, {bool viewOnly = false}) async {
     if (_connectingId != null || _saving) return;
     setState(() => _connectingId = device.id);
+    var targetDevice = device;
     try {
+      if (device.candidateAddresses.length > 1) {
+        final selected = await _endpointSelector.selectBest(device);
+        if (selected != null) {
+          targetDevice = selected.applyTo(device);
+        }
+      }
+      if (!mounted) return;
       if (Platform.isAndroid) {
-        await _connectAndroidBuiltIn(device);
+        await _connectAndroidBuiltIn(targetDevice, viewOnly: viewOnly);
       } else if (Platform.isWindows) {
-        await _connectWindows(device);
+        await _connectWindows(targetDevice);
       } else {
         _snack('这个平台还不支持一键连接，请用 Windows 或安卓。');
       }
@@ -225,7 +283,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _snack(e.message);
         if (mounted) {
           setState(() => _connectingId = null);
-          await _openPairing(device);
+          await _openPairing(targetDevice);
         }
         return;
       }
@@ -237,39 +295,98 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _connectAndroidBuiltIn(Device device) async {
-    final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
-    final session = await _sunshineSessions.startOrResume(
-      device: device,
-      preset: _preset,
-      extraQueryParameters: extraQuery,
-    );
-    if (!mounted) return;
-    if (!device.paired || device.appId != session.appId) {
-      final updated = device.copyWith(paired: true, appId: session.appId);
-      await _deviceStore.updateDevice(updated);
-      if (mounted) {
-        setState(() => _devices = [
-              for (final saved in _devices)
-                if (saved.id == updated.id) updated else saved,
-            ]);
+  Future<void> _connectAndroidBuiltIn(
+    Device device, {
+    bool viewOnly = false,
+  }) async {
+    var activeDevice = device;
+    var activeViewOnly = viewOnly;
+    while (mounted) {
+      final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
+      final session = await _sunshineSessions.startOrResume(
+        device: activeDevice,
+        preset: _preset,
+        extraQueryParameters: extraQuery,
+      );
+      if (!mounted) return;
+      if (!activeDevice.paired || activeDevice.appId != session.appId) {
+        final updated =
+            activeDevice.copyWith(paired: true, appId: session.appId);
+        await _deviceStore.updateDevice(updated);
+        activeDevice = updated;
+        if (mounted) {
+          setState(() => _devices = [
+                for (final saved in _devices)
+                  if (saved.id == updated.id) updated else saved,
+              ]);
+        }
       }
-    }
-    final previewPath =
-        _savePreviews ? _previewStore.previewPathFor(device.id) : null;
-    final outcome = await _launcher.launchBuiltInAndroidStream(
-      session,
-      savePreview: _savePreviews,
-      previewPath: previewPath,
-    );
-    if (!mounted) return;
-    if (outcome.previewSaved && _savePreviews) {
-      final previews =
-          await _previewStore.loadAll(_devices.map((item) => item.id));
-      if (mounted) setState(() => _previews = previews);
-    }
-    if (outcome.error case final message? when message.isNotEmpty) {
-      _snack(message);
+      final unlockSecret = await _secureStore.readUnlockSecret(activeDevice.id);
+      final rawPowerCode = await _secureStore.readPowerCode(activeDevice.id);
+      final controlCode =
+          rawPowerCode != null && validTransferCode(rawPowerCode)
+              ? rawPowerCode
+              : null;
+      var hostLocked = false;
+      if (controlCode != null) {
+        try {
+          final state = await _sessionControl.fetchLockState(
+            Uri.http('${activeDevice.meshAddress}:$fileTransferPort'),
+            controlCode,
+          );
+          hostLocked = state.locked == true;
+        } on Exception {
+          // Host 47995 control plane is optional; never block streaming.
+        }
+      }
+      if (!mounted) return;
+
+      final previewPath =
+          _savePreviews ? _previewStore.previewPathFor(activeDevice.id) : null;
+      final outcome = await _launcher.launchBuiltInAndroidStream(
+        session,
+        savePreview: _savePreviews,
+        previewPath: previewPath,
+        viewOnly: activeViewOnly,
+        customShortcutsJson: ShortcutStore.encodeList(_shortcuts),
+        unlockSecret: unlockSecret,
+        autoUnlock: activeDevice.autoUnlockEnabled,
+        hostLocked: hostLocked,
+        canLockHost: controlCode != null,
+      );
+      if (!mounted) return;
+      if (outcome.previewSaved && _savePreviews) {
+        final previews =
+            await _previewStore.loadAll(_devices.map((item) => item.id));
+        if (mounted) setState(() => _previews = previews);
+      }
+      if (outcome.lockHostOnExit && controlCode != null) {
+        try {
+          await _sessionControl.lockNow(
+            Uri.http('${activeDevice.meshAddress}:$fileTransferPort'),
+            controlCode,
+          );
+          if (mounted) _snack('已锁屏「${activeDevice.displayName}」。');
+        } on Exception {
+          if (mounted) _snack('远程锁屏请求未完成，请确认主机伴侣服务已开启。');
+        }
+      }
+      final nextPresetId = outcome.reconnectPresetId;
+      final nextCodec = outcome.reconnectCodec;
+      if (nextPresetId != null || nextCodec != null) {
+        final base = (nextPresetId != null ? QualityPreset.byId(nextPresetId) : null) ??
+            _preset;
+        final codec = nextCodec != null
+            ? VideoCodecPreference.fromName(nextCodec)
+            : _preset.codec;
+        _updatePreset(base.copyWith(fps: _preset.fps, codec: codec));
+        activeViewOnly = false;
+        continue;
+      }
+      if (outcome.error case final message? when message.isNotEmpty) {
+        _snack(message);
+      }
+      return;
     }
   }
 
@@ -1009,6 +1126,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                       mobile: !windows,
                                       busy: _busy,
                                       onConnect: () => _connect(device),
+                                      onWatchOnly: Platform.isAndroid
+                                          ? () => _connect(device,
+                                              viewOnly: true)
+                                          : null,
+                                      onManageUnlock: () =>
+                                          _openUnlockSettings(device),
                                       connectLabel: null,
                                       onWake: device.wakeMac == null
                                           ? null
@@ -1144,6 +1267,14 @@ class _HomeScreenState extends State<HomeScreen> {
               _themeButtons(mobile: !windows),
             ])),
         const Divider(),
+        ListTile(
+          title: const Text('自定义组合键',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text('已配置 ${_shortcuts.length} 组快捷键，同步到移动端会话快捷栏'),
+          trailing: const Icon(Icons.keyboard_command_key_outlined),
+          onTap: _openShortcutEditor,
+        ),
+        const Divider(),
         SwitchListTile(
           value: _savePreviews,
           onChanged: _setSavePreviews,
@@ -1162,8 +1293,58 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ]));
 
+  Future<void> _openCustomBitrateDialog() async {
+    var bitrateMbps = (_preset.bitrateKbps / 1000).round().clamp(2, 150);
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('自定义视频码率'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '当前目标码率：$bitrateMbps Mbps',
+                style: LuluTheme.mono.copyWith(fontWeight: FontWeight.w600),
+              ),
+              Slider(
+                min: 2,
+                max: 150,
+                divisions: 74,
+                value: bitrateMbps.toDouble(),
+                label: '$bitrateMbps Mbps',
+                onChanged: (v) => setDialogState(() => bitrateMbps = v.round()),
+              ),
+              Text(
+                '局域网/千兆内网建议 30–80 Mbps；异地 Tailscale/ZeroTier 建议 8–20 Mbps。',
+                style: TextStyle(
+                    fontSize: 12, color: LuluTheme.of(context).muted),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, bitrateMbps * 1000),
+              child: const Text('应用'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected != null && mounted) {
+      _updatePreset(_preset.withBitrate(selected));
+    }
+  }
+
   Widget _presetBar() {
     final theme = LuluTheme.of(context);
+    final selectedPresetId =
+        QualityPreset.byId(_preset.id)?.id ?? QualityPreset.office1080.id;
     return Wrap(
         spacing: 10,
         runSpacing: 8,
@@ -1175,11 +1356,12 @@ class _HomeScreenState extends State<HomeScreen> {
               for (final preset in QualityPreset.all)
                 LuluSegmentedOption(value: preset.id, label: preset.label),
             ],
-            selected: _preset.id,
+            selected: selectedPresetId,
             onSelected: (id) {
               final next =
                   QualityPreset.all.firstWhere((preset) => preset.id == id);
-              setState(() => _preset = next.withFps(_preset.fps));
+              _updatePreset(
+                  next.copyWith(fps: _preset.fps, codec: _preset.codec));
             },
           ),
           DecoratedBox(
@@ -1188,10 +1370,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: theme.border)),
             child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: DropdownButtonHideUnderline(
                     child: DropdownButton<int>(
-                  value: _preset.fps,
+                  value: QualityPreset.supportedFps.contains(_preset.fps)
+                      ? _preset.fps
+                      : 60,
                   dropdownColor: theme.menu,
                   borderRadius: BorderRadius.circular(8),
                   isDense: true,
@@ -1199,15 +1383,49 @@ class _HomeScreenState extends State<HomeScreen> {
                   style:
                       LuluTheme.mono.copyWith(color: theme.text, fontSize: 13),
                   items: [
-                    for (final fps in [30, 60, 75, 90, 120, 144])
+                    for (final fps in QualityPreset.supportedFps)
                       DropdownMenuItem(value: fps, child: Text('$fps FPS'))
                   ],
                   onChanged: (fps) {
-                    if (fps != null) {
-                      setState(() => _preset = _preset.withFps(fps));
-                    }
+                    if (fps != null) _updatePreset(_preset.withFps(fps));
                   },
                 ))),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+                color: theme.card,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: theme.border)),
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: DropdownButtonHideUnderline(
+                    child: DropdownButton<VideoCodecPreference>(
+                  value: _preset.codec,
+                  dropdownColor: theme.menu,
+                  borderRadius: BorderRadius.circular(8),
+                  isDense: true,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  style:
+                      LuluTheme.mono.copyWith(color: theme.text, fontSize: 13),
+                  items: [
+                    for (final codec in VideoCodecPreference.values)
+                      DropdownMenuItem(value: codec, child: Text(codec.label))
+                  ],
+                  onChanged: (codec) {
+                    if (codec != null) _updatePreset(_preset.withCodec(codec));
+                  },
+                ))),
+          ),
+          OutlinedButton(
+            onPressed: _openCustomBitrateDialog,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              minimumSize: const Size(0, 36),
+            ),
+            child: Text(
+              '${(_preset.bitrateKbps / 1000).round()} Mbps',
+              style: LuluTheme.mono.copyWith(fontSize: 12.5),
+            ),
           ),
         ]);
   }

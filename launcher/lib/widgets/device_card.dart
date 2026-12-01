@@ -10,7 +10,17 @@ import '../services/mesh_status_service.dart';
 import '../services/power_service.dart';
 import 'lulu_ui.dart';
 
-enum _DeviceAction { transfer, edit, delete, help, restart, shutdown, signOut }
+enum _DeviceAction {
+  watchOnly,
+  unlockConfig,
+  transfer,
+  edit,
+  delete,
+  help,
+  restart,
+  shutdown,
+  signOut,
+}
 
 class DeviceCard extends StatefulWidget {
   const DeviceCard(
@@ -22,6 +32,8 @@ class DeviceCard extends StatefulWidget {
       this.previewFile,
       required this.connecting,
       required this.onConnect,
+      this.onWatchOnly,
+      this.onManageUnlock,
       this.connectLabel,
       this.mobile = false,
       this.busy = false,
@@ -43,6 +55,8 @@ class DeviceCard extends StatefulWidget {
   final bool mobile;
   final bool busy;
   final VoidCallback onConnect;
+  final VoidCallback? onWatchOnly;
+  final VoidCallback? onManageUnlock;
   final String? connectLabel;
   final VoidCallback? onTransfer;
   final VoidCallback? onWake;
@@ -65,6 +79,10 @@ class _DeviceCardState extends State<DeviceCard> {
 
   void _runAction(_DeviceAction action) {
     switch (action) {
+      case _DeviceAction.watchOnly:
+        widget.onWatchOnly?.call();
+      case _DeviceAction.unlockConfig:
+        widget.onManageUnlock?.call();
       case _DeviceAction.restart:
         widget.onPower?.call(PowerAction.restart);
       case _DeviceAction.shutdown:
@@ -112,6 +130,20 @@ class _DeviceCardState extends State<DeviceCard> {
                           ]),
                     ),
                     const Divider(),
+                    if (widget.onWatchOnly != null)
+                      ListTile(
+                        leading: const Icon(Icons.visibility_outlined),
+                        title: const Text('以观看模式连接（仅看不可控）'),
+                        onTap: () =>
+                            Navigator.pop(context, _DeviceAction.watchOnly),
+                      ),
+                    if (widget.onManageUnlock != null)
+                      ListTile(
+                        leading: const Icon(Icons.lock_open_outlined),
+                        title: const Text('锁屏密码与自动解锁'),
+                        onTap: () =>
+                            Navigator.pop(context, _DeviceAction.unlockConfig),
+                      ),
                     if (widget.onTransfer != null)
                       ListTile(
                         leading: const Icon(Icons.upload_file_outlined),
@@ -193,6 +225,12 @@ class _DeviceCardState extends State<DeviceCard> {
         icon: const Icon(Icons.more_horiz, size: 18, color: Colors.white),
         onSelected: _runAction,
         itemBuilder: (_) => [
+          if (widget.onWatchOnly != null)
+            const PopupMenuItem(
+                value: _DeviceAction.watchOnly, child: Text('以观看模式连接')),
+          if (widget.onManageUnlock != null)
+            const PopupMenuItem(
+                value: _DeviceAction.unlockConfig, child: Text('锁屏密码与自动解锁')),
           if (widget.onTransfer != null)
             const PopupMenuItem(
                 value: _DeviceAction.transfer, child: Text('发送文件')),
