@@ -287,8 +287,12 @@ class MicPassthroughServer {
           }
           final outputs = await listAudioOutputs();
           final virtual = outputs.where((d) => d.isVirtual).firstOrNull;
-          final bindAddress = request.connectionInfo?.localAddress ??
-              InternetAddress.loopbackIPv4;
+          final hostHeader = request.headers.host ?? '';
+          final parsedHost = InternetAddress.tryParse(hostHeader);
+          final bindAddress =
+              (parsedHost != null && parsedHost.type == InternetAddressType.IPv4)
+                  ? parsedHost
+                  : InternetAddress.loopbackIPv4;
           await stopSession();
           final sessionToken = newTransferCode();
           final listener = await ServerSocket.bind(bindAddress, 0);
