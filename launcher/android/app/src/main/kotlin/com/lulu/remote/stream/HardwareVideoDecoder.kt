@@ -102,7 +102,7 @@ class HardwareVideoDecoder(
         private set
 
     fun attachSurface(newSurface: Surface?) {
-        val needsIdr: Boolean
+        var needsIdr = false
         synchronized(lock) {
             surface = newSurface
             val currentCodec = codec
@@ -110,12 +110,11 @@ class HardwareVideoDecoder(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     try {
                         currentCodec.setOutputSurface(newSurface)
-                        needsIdr = true
                     } catch (e: Exception) {
                         Log.w(TAG, "setOutputSurface failed, reconfiguring decoder", e)
                         recreateCodecLocked()
-                        needsIdr = true
                     }
+                    needsIdr = true
                 } else {
                     recreateCodecLocked()
                     needsIdr = true
@@ -123,8 +122,6 @@ class HardwareVideoDecoder(
             } else if (currentCodec == null && newSurface != null && newSurface.isValid && running.get()) {
                 recreateCodecLocked()
                 needsIdr = true
-            } else {
-                needsIdr = false
             }
         }
         if (needsIdr) {

@@ -90,12 +90,6 @@ class SessionControlsOverlay(
     private var orbPositioned = false
     private var state = StateSnapshot()
 
-    private val fadeOrbRunnable = Runnable {
-        if (menuPanel == null) {
-            orb.animate().alpha(0.42f).scaleX(0.88f).scaleY(0.88f).setDuration(240).start()
-        }
-    }
-
     init {
         // Center loading card shown before first frame
         waitingText = TextView(context).apply {
@@ -133,6 +127,12 @@ class SessionControlsOverlay(
         }
         installOrbDrag()
         addView(orb, LayoutParams(dp(48f), dp(48f)))
+    }
+
+    private val fadeOrbRunnable = Runnable {
+        if (menuPanel == null) {
+            orb.animate().alpha(0.42f).scaleX(0.88f).scaleY(0.88f).setDuration(240).start()
+        }
     }
 
     fun updateState(next: StateSnapshot) {
