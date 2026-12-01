@@ -113,16 +113,25 @@ class TailscaleStateCipher(context: Context) {
             return iv to ciphertext
         }
 
-        private fun base64Encode(bytes: ByteArray): String = try {
-            Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } catch (_: Throwable) {
-            java.util.Base64.getEncoder().encodeToString(bytes)
+        private fun base64Encode(bytes: ByteArray): String {
+            val androidResult = try {
+                Base64.encodeToString(bytes, Base64.NO_WRAP)
+            } catch (_: Throwable) {
+                null
+            }
+            if (!androidResult.isNullOrEmpty()) return androidResult
+            return java.util.Base64.getEncoder().encodeToString(bytes)
         }
 
-        private fun base64Decode(str: String): ByteArray? = try {
-            Base64.decode(str, Base64.NO_WRAP)
-        } catch (_: Throwable) {
-            try {
+        private fun base64Decode(str: String): ByteArray? {
+            if (str.isEmpty()) return null
+            val androidResult = try {
+                Base64.decode(str, Base64.NO_WRAP)
+            } catch (_: Throwable) {
+                null
+            }
+            if (androidResult != null && androidResult.isNotEmpty()) return androidResult
+            return try {
                 java.util.Base64.getDecoder().decode(str)
             } catch (_: Throwable) {
                 null
