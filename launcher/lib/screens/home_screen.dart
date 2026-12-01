@@ -10,14 +10,17 @@ import '../app.dart';
 import '../models/device.dart';
 import '../models/quality_preset.dart';
 import '../models/remote_shortcut.dart';
+import '../services/adaptive_resolution_planner.dart';
 import '../services/component_installer.dart';
 import '../services/device_store.dart';
 import '../services/endpoint_selector.dart';
 import '../services/file_transfer_host.dart';
 import '../services/file_transfer_service.dart';
+import '../services/host_control_service.dart';
 import '../services/mesh_status_service.dart';
 import '../services/moonlight_launcher.dart';
 import '../services/power_service.dart';
+import '../services/privacy_screen_service.dart';
 import '../services/remote_preview_store.dart';
 import '../services/secure_store.dart';
 import '../services/session_control_service.dart';
@@ -26,14 +29,17 @@ import '../services/stream_profile_store.dart';
 import '../services/sunshine_session_client.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay_service.dart';
+import '../services/windows_capsule_controller.dart';
 import '../widgets/device_card.dart';
 import '../widgets/file_transfer_dialog.dart';
 import '../widgets/host_control_sheet.dart';
 import '../widgets/lulu_ui.dart';
 import '../widgets/power_settings.dart';
+import '../widgets/remote_file_browser.dart';
 import '../widgets/shortcut_editor_dialog.dart';
 import '../widgets/unlock_secret_dialog.dart';
 import '../widgets/wake_relay_settings.dart';
+import '../widgets/windows_session_capsule.dart';
 import 'add_device_screen.dart';
 import 'pairing_screen.dart';
 import 'setup_checklist_screen.dart';
@@ -78,6 +84,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final _shortcutStore = ShortcutStore();
   final _endpointSelector = EndpointSelector();
   final _sessionControl = const SessionControlClient();
+  final _hostControlClient = const HostControlClient();
+  final _capsule = WindowsCapsuleController();
 
   List<Device> _devices = [];
   Map<String, _HostCheck> _status = {};
@@ -107,6 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _statusTimer?.cancel();
+    _capsule.dispose();
     super.dispose();
   }
 
@@ -142,6 +151,37 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (mounted && updated != null) {
       setState(() => _shortcuts = updated);
+    }
+  }
+
+  Future<void> _openFileBrowser(Device device) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => RemoteFileBrowserDialog(
+        device: device,
+        secureStore: _secureStore,
+      ),
+    );
+  }
+
+  Future<void> _capsuleAction(
+    Future<void> Function(Device device, String code, Uri baseUri) action,
+  ) async {
+    final device = _capsule.value.activeDevice;
+    if (device == null) return;
+    final code = await _secureStore.readPowerCode(device.id);
+    if (code == null || !validTransferCode(code)) {
+      _capsule.showHint('请先在主机协作控制保存控制码');
+      return;
+    }
+    try {
+      await action(
+        device,
+        code,
+        Uri.http('${device.meshAddress}:$fileTransferPort'),
+      );
+    } on Exception {
+      _capsule.showHint('协作操作失败，请检查主机伴侣服务');
     }
   }
 
@@ -492,7 +532,14 @@ class _HomeScreenState extends State<HomeScreen> {
       throw MoonlightLaunchException(
           await _windowsExitMessage(earlyExit, stderr, error));
     }
+    final rawPowerCode = await _secureStore.readPowerCode(device.id);
+    final hasControlCode =
+        rawPowerCode != null && validTransferCode(rawPowerCode);
+    if (mounted) {
+      await _capsule.enterSession(device, hasControlCode: hasControlCode);
+    }
     unawaited(exit.then((code) async {
+      if (mounted) await _capsule.exitSession();
       if (code != 0) _snack(await _windowsExitMessage(code, stderr, error));
     }));
   }
@@ -804,7 +851,75 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
+    return ValueListenableBuilder<WindowsCapsuleState>(
+      valueListenable: _capsule,
+      builder: (context, capsuleState, _) {
+        if (Platform.isWindows && capsuleState.isActive) {
+          final activeHost = capsuleState.activeDevice;
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: WindowsSessionCapsule(
+              state: capsuleState,
+              onToggleCompact: () => unawaited(_capsule.toggleCompact()),
+              onTogglePrivacy: () => unawaited(_capsuleAction((d, code, uri) async {
+                final next = !capsuleState.privacyActive;
+                final st = await _hostControlClient.setPrivacyEnabled(
+                  uri,
+                  code,
+                  enabled: next,
+                  mode: PrivacyMode.black,
+                );
+                _capsule.updatePrivacy(st.active);
+                _capsule.showHint(st.active ? '已开启防窥屏' : '已关闭防窥屏');
+              })),
+              onAdaptiveResolution: () =>
+                  unawaited(_capsuleAction((d, code, uri) async {
+                final res = await _hostControlClient.fetchDisplays(uri, code);
+                final target = res.displays.where((e) => e.primary).firstOrNull ??
+                    res.displays.firstOrNull;
+                if (target == null) return;
+                final plan = AdaptiveResolutionPlanner.plan(
+                  display: target,
+                  clientWidth: _preset.width,
+                  clientHeight: _preset.height,
+                );
+                final ok = await _hostControlClient.setDisplayResolution(
+                  uri,
+                  code,
+                  deviceName: plan.deviceName,
+                  width: plan.width,
+                  height: plan.height,
+                  refreshHz: plan.refreshHz,
+                );
+                _capsule.showHint(
+                  ok ? '已切换 ${plan.width}x${plan.height}' : '切换分辨率失败',
+                );
+              })),
+              onOpenFiles: () {
+                if (activeHost == null) return;
+                unawaited(_capsule.exitSession().then((_) {
+                  if (mounted) _openFileBrowser(activeHost);
+                }));
+              },
+              onSyncClipboard: () =>
+                  unawaited(_capsuleAction((d, code, uri) async {
+                final text = await _hostControlClient.pullClipboard(uri, code);
+                await Clipboard.setData(ClipboardData(text: text));
+                _capsule.showHint('已拉取剪贴板（${text.length}字）');
+              })),
+              onSendSas: () => unawaited(_capsuleAction((d, code, uri) async {
+                final ok = await _hostControlClient.sendSas(uri, code);
+                _capsule.showHint(ok ? '已发送 Ctrl+Alt+Del' : 'SAS 需主机以服务运行');
+              })),
+              onLockHost: () => unawaited(_capsuleAction((d, code, uri) async {
+                await _sessionControl.lockNow(uri, code);
+                _capsule.showHint('已锁屏 ${d.displayName}');
+              })),
+              onRestoreMainWindow: () => unawaited(_capsule.exitSession()),
+            ),
+          );
+        }
+        return LayoutBuilder(builder: (context, constraints) {
       final windows = Platform.isWindows;
       final wide = windows && constraints.maxWidth >= 760;
       final theme = LuluTheme.of(context);
@@ -866,6 +981,8 @@ class _HomeScreenState extends State<HomeScreen> {
             : content,
       );
     });
+      },
+    );
   }
 
   Widget _sidebar(LuluTheme theme) {
@@ -1156,6 +1273,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                           : null,
                                       onHostControl: () =>
                                           _openHostControl(device),
+                                      onBrowseFiles: () =>
+                                          _openFileBrowser(device),
                                       onManageUnlock: () =>
                                           _openUnlockSettings(device),
                                       connectLabel: null,

@@ -13,6 +13,7 @@ import 'lulu_ui.dart';
 enum _DeviceAction {
   watchOnly,
   hostControl,
+  browseFiles,
   unlockConfig,
   transfer,
   edit,
@@ -35,6 +36,7 @@ class DeviceCard extends StatefulWidget {
       required this.onConnect,
       this.onWatchOnly,
       this.onHostControl,
+      this.onBrowseFiles,
       this.onManageUnlock,
       this.connectLabel,
       this.mobile = false,
@@ -59,6 +61,7 @@ class DeviceCard extends StatefulWidget {
   final VoidCallback onConnect;
   final VoidCallback? onWatchOnly;
   final VoidCallback? onHostControl;
+  final VoidCallback? onBrowseFiles;
   final VoidCallback? onManageUnlock;
   final String? connectLabel;
   final VoidCallback? onTransfer;
@@ -86,6 +89,8 @@ class _DeviceCardState extends State<DeviceCard> {
         widget.onWatchOnly?.call();
       case _DeviceAction.hostControl:
         widget.onHostControl?.call();
+      case _DeviceAction.browseFiles:
+        widget.onBrowseFiles?.call();
       case _DeviceAction.unlockConfig:
         widget.onManageUnlock?.call();
       case _DeviceAction.restart:
@@ -148,6 +153,13 @@ class _DeviceCardState extends State<DeviceCard> {
                         title: const Text('主机协作控制（防窥/分辨率/剪贴板/硬件）'),
                         onTap: () =>
                             Navigator.pop(context, _DeviceAction.hostControl),
+                      ),
+                    if (widget.onBrowseFiles != null)
+                      ListTile(
+                        leading: const Icon(Icons.folder_copy_outlined),
+                        title: const Text('双向文件浏览（上传/下载）'),
+                        onTap: () =>
+                            Navigator.pop(context, _DeviceAction.browseFiles),
                       ),
                     if (widget.onManageUnlock != null)
                       ListTile(
@@ -244,6 +256,9 @@ class _DeviceCardState extends State<DeviceCard> {
             const PopupMenuItem(
                 value: _DeviceAction.hostControl,
                 child: Text('主机协作控制（防窥/分辨率/剪贴板）')),
+          if (widget.onBrowseFiles != null)
+            const PopupMenuItem(
+                value: _DeviceAction.browseFiles, child: Text('双向文件浏览')),
           if (widget.onManageUnlock != null)
             const PopupMenuItem(
                 value: _DeviceAction.unlockConfig, child: Text('锁屏密码与自动解锁')),

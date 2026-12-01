@@ -288,6 +288,59 @@ void FlutterWindow::HandleTrayCall(
     result->Success(flutter::EncodableValue(list));
   } else if (method == "sendSas") {
     result->Success(flutter::EncodableValue(DisplayManager::TriggerSendSas()));
+  } else if (method == "listAudioOutputs") {
+    flutter::EncodableList list;
+    for (const auto& entry : DisplayManager::ListAudioOutputs()) {
+      list.emplace_back(flutter::EncodableMap{
+          {flutter::EncodableValue("id"), flutter::EncodableValue(entry.id)},
+          {flutter::EncodableValue("name"), flutter::EncodableValue(entry.name)},
+          {flutter::EncodableValue("isVirtual"),
+           flutter::EncodableValue(entry.is_virtual)},
+      });
+    }
+    result->Success(flutter::EncodableValue(list));
+  } else if (method == "setCapsuleMode") {
+    const auto* args = call.arguments()
+        ? std::get_if<flutter::EncodableMap>(call.arguments())
+        : nullptr;
+    bool enable = false;
+    bool compact = false;
+    if (args) {
+      const auto enabled_it = args->find(flutter::EncodableValue("enabled"));
+      if (enabled_it != args->end()) {
+        if (const auto* v = std::get_if<bool>(&enabled_it->second)) enable = *v;
+      }
+      const auto compact_it = args->find(flutter::EncodableValue("compact"));
+      if (compact_it != args->end()) {
+        if (const auto* v = std::get_if<bool>(&compact_it->second)) compact = *v;
+      }
+    }
+    HWND hwnd = GetHandle();
+    if (enable) {
+      if (!capsule_mode_) {
+        ::GetWindowRect(hwnd, &saved_capsule_rect_);
+        capsule_mode_ = true;
+      }
+      RECT work{};
+      ::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+      const UINT dpi = ::GetDpiForWindow(hwnd);
+      const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+      const int bar_w = static_cast<int>((compact ? 240 : 660) * scale);
+      const int bar_h = static_cast<int>(64 * scale);
+      const int x = work.left + ((work.right - work.left) - bar_w) / 2;
+      const int y = work.top + static_cast<int>(6 * scale);
+      ::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+      ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, bar_w, bar_h,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else if (capsule_mode_) {
+      capsule_mode_ = false;
+      const int w = saved_capsule_rect_.right - saved_capsule_rect_.left;
+      const int h = saved_capsule_rect_.bottom - saved_capsule_rect_.top;
+      ::SetWindowPos(hwnd, HWND_NOTOPMOST, saved_capsule_rect_.left,
+                     saved_capsule_rect_.top, w > 200 ? w : 1080,
+                     h > 200 ? h : 720, SWP_SHOWWINDOW);
+    }
+    result->Success(flutter::EncodableValue(true));
   } else if (method == "wakeLanInterfaces") {
     flutter::EncodableList addresses;
     for (const auto& address : ActiveLanInterfaceAddresses()) {

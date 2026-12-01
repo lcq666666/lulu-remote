@@ -35,6 +35,8 @@ class FlutterWindow : public Win32Window {
   bool start_in_tray_;
   bool tray_added_ = false;
   bool prompt_open_ = false;
+  bool capsule_mode_ = false;
+  RECT saved_capsule_rect_{};
   DisplayManager display_manager_;
   PrivacyScreen privacy_screen_;
   UINT taskbar_created_ = 0;

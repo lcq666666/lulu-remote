@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'file_transfer_service.dart';
 import 'host_control_service.dart';
 import 'mesh_status_service.dart';
+import 'mic_passthrough_service.dart';
 import 'power_service.dart';
+import 'remote_fs_service.dart';
 import 'secure_store.dart';
 import 'session_control_service.dart';
 import 'wake_on_lan.dart';
@@ -33,10 +35,12 @@ class FileTransferHost {
   final _secureStore = SecureStore();
   final _listeners = <String, HttpServer>{};
   FileTransferServer? _handler;
+  RemoteFsServer? _remoteFs;
   Future<void> _fileCleanup = Future<void>.value();
   PowerServer? _power;
   SessionControlServer? _sessionControl;
   HostControlServer? _hostControl;
+  MicPassthroughServer? _micServer;
   WakeRelayServer? _wakeRelay;
   Future<String>? _readingWakeRelayCode;
   static const _wakeTargetsKey = 'qg_wake_targets';
@@ -188,9 +192,16 @@ class FileTransferHost {
   }
 
   Future<void> _retireFileReceiver() {
+    final fs = _remoteFs;
+    _remoteFs = null;
     if (_handler case final handler?) {
       _handler = null;
-      _fileCleanup = handler.disable();
+      _fileCleanup = Future.wait([
+        handler.disable(),
+        if (fs != null) fs.disable(),
+      ]).then<void>((_) {});
+    } else if (fs != null) {
+      _fileCleanup = fs.disable();
     }
     return _fileCleanup;
   }
@@ -219,6 +230,10 @@ class FileTransferHost {
     _sessionControl = null;
     _hostControl?.enabled = false;
     _hostControl = null;
+    if (_micServer case final mic?) {
+      _micServer = null;
+      unawaited(mic.disable());
+    }
   }
 
   Future<void> _disableCurrent() async {
@@ -264,8 +279,15 @@ class FileTransferHost {
           previous.receiveDirectory.path != path) {
         await _retireFileReceiver();
         if (_timer == null || generation != _settingsGeneration) return;
+        final receiveDir = Directory(path);
         _handler =
-            FileTransferServer(code: secret, receiveDirectory: Directory(path));
+            FileTransferServer(code: secret, receiveDirectory: receiveDir);
+        _remoteFs = RemoteFsServer(
+          code: secret,
+          roots: {
+            'receive': (label: 'LULU 接收目录', directory: receiveDir),
+          },
+        );
       }
       if (powerSecret == null) {
         _disablePower();
@@ -278,6 +300,11 @@ class FileTransferHost {
           lockNow: SessionControlServer.lockWindowsNow,
         );
         _hostControl = HostControlServer.createWindows(code: powerSecret);
+        _micServer = MicPassthroughServer(
+          code: powerSecret,
+          isMicEnabled: MicAccess.instance.isEnabled,
+          listAudioOutputs: MicPassthroughServer.listWindowsAudioOutputs,
+        );
       }
       if (wakeSecret == null) {
         _disableWakeRelay();
@@ -332,6 +359,16 @@ class FileTransferHost {
       } else if (HostControlServer.handles(request.uri.path)) {
         if (_hostControl case final control?) {
           unawaited(control.handle(request));
+          return;
+        }
+      } else if (MicPassthroughServer.handles(request.uri.path)) {
+        if (_micServer case final mic?) {
+          unawaited(mic.handle(request));
+          return;
+        }
+      } else if (RemoteFsServer.handles(request.uri.path)) {
+        if (_remoteFs case final fs?) {
+          unawaited(fs.handle(request));
           return;
         }
       } else if (WakeRelayServer.handles(request.uri.path)) {
