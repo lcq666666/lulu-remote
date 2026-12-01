@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.lulu.remote.stream
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
@@ -72,6 +73,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         const val RESULT_EXTRA_RECONNECT_PRESET_ID = "reconnectPresetId"
         const val RESULT_EXTRA_RECONNECT_CODEC = "reconnectCodec"
         const val RESULT_EXTRA_LOCK_HOST_ON_EXIT = "lockHostOnExit"
+        private const val REQ_MIC_PERMISSION = 47992
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -103,6 +105,8 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     private var hostLocked = false
     private var canLockHost = false
     private var hostControl: HostControlBridge? = null
+    private var micStreamer: MicStreamer? = null
+    private var micActive = false
     private var privacyActive = false
     private var privacyDismissedByHost = false
     private var hostCpuPercent = -1
@@ -279,6 +283,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                     releaseAllHeldKeys()
                     keyboard.close()
                     virtualMouse.visibility = View.GONE
+                    stopMicPassthrough()
                 }
                 pushControlsState(MoonlightBridge.getStats())
             }
@@ -362,6 +367,13 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                         }
                     }
                 }, "LuluPrivacyToggle").start()
+            }
+            override fun onToggleMic() {
+                if (micActive) {
+                    stopMicPassthrough()
+                } else {
+                    requestAndStartMicPassthrough()
+                }
             }
             override fun onPullClipboard() {
                 val bridge = hostControl ?: return
@@ -715,6 +727,84 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         handleSystemBack()
     }
 
+    private fun requestAndStartMicPassthrough() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERMISSION)
+            return
+        }
+        startMicPassthrough()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC_PERMISSION) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startMicPassthrough()
+            } else {
+                Toast.makeText(this, "未授予麦克风权限，无法开启麦克风直连", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun startMicPassthrough() {
+        val bridge = hostControl ?: return
+        val hostAddr = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
+        if (hostAddr.isEmpty()) return
+        Thread({
+            val grant = bridge.startMicSession()
+            mainHandler.post {
+                if (stopping.get() || isFinishing) return@post
+                if (grant == null) {
+                    Toast.makeText(this, "开启麦克风直连失败（请确认被控端已开启麦克风直连开关）", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                micStreamer?.stop()
+                val streamer = MicStreamer(
+                    hostAddress = hostAddr,
+                    ingestPort = grant.port,
+                    sessionToken = grant.token,
+                    onStopped = { reason ->
+                        mainHandler.post {
+                            micActive = false
+                            pushControlsState(MoonlightBridge.getStats())
+                            if (!reason.isNullOrEmpty() && !stopping.get() && !isFinishing) {
+                                Toast.makeText(this, reason, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+                micStreamer = streamer
+                micActive = true
+                streamer.start()
+                pushControlsState(MoonlightBridge.getStats())
+                val tip = if (grant.virtualCableDetected) {
+                    "麦克风直连已开启（${grant.selectedDevice}）"
+                } else {
+                    "语音通道已连上，提示：对方电脑尚未安装 VB-Cable 虚拟声卡"
+                }
+                Toast.makeText(this, tip, Toast.LENGTH_SHORT).show()
+            }
+        }, "LuluMicNegotiate").start()
+    }
+
+    private fun stopMicPassthrough() {
+        micStreamer?.stop()
+        micStreamer = null
+        val wasActive = micActive
+        micActive = false
+        val bridge = hostControl
+        if (wasActive && bridge != null) {
+            Thread({ bridge.stopMicSession() }, "LuluMicStop").start()
+        }
+        if (!stopping.get() && !isFinishing) {
+            pushControlsState(MoonlightBridge.getStats())
+        }
+    }
+
     private fun refreshHostControlSnapshot() {
         val bridge = hostControl ?: return
         Thread({
@@ -1021,6 +1111,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 connectedGamepads = gamepadMapper.connectedCount,
                 hasSavedUnlockSecret = !unlockSecret.isNullOrEmpty(),
                 hasHostControl = hostControl != null,
+                micActive = micActive,
                 privacyActive = privacyActive,
                 privacyDismissedByHost = privacyDismissedByHost,
                 hostCpuPercent = hostCpuPercent,
@@ -1053,6 +1144,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         releaseAllHeldKeys()
         streamView.releaseAllInputs()
         gamepadMapper.releaseAll()
+        stopMicPassthrough()
         unlockSecret = null
         hostControl = null
         StreamForegroundService.stop(this)
@@ -1084,6 +1176,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     }
 
     override fun onDestroy() {
+        stopMicPassthrough()
         unlockSecret = null
         hostControl = null
         inputManager?.unregisterInputDeviceListener(this)

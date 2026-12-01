@@ -188,4 +188,7 @@ object MoonlightBridge {
         rightStickX: Short,
         rightStickY: Short
     ): Int
+    @JvmStatic external fun nativeMicEncoderCreate(sampleRate: Int, channels: Int, bitrateBps: Int): Long
+    @JvmStatic external fun nativeMicEncoderEncode(handle: Long, pcm: ShortArray, frameSamples: Int, outBuf: ByteArray): Int
+    @JvmStatic external fun nativeMicEncoderDestroy(handle: Long)
 }

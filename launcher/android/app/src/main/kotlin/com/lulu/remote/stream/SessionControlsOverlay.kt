@@ -57,6 +57,7 @@ class SessionControlsOverlay(
         val connectedGamepads: Int = 0,
         val hasSavedUnlockSecret: Boolean = false,
         val hasHostControl: Boolean = false,
+        val micActive: Boolean = false,
         val privacyActive: Boolean = false,
         val privacyDismissedByHost: Boolean = false,
         val hostCpuPercent: Int = -1,
@@ -87,6 +88,7 @@ class SessionControlsOverlay(
         fun onCycleCodecPreference()
         fun onOneTapUnlock()
         fun onTogglePrivacyScreen()
+        fun onToggleMic()
         fun onPullClipboard()
         fun onPushClipboard()
         fun onAdaptiveResolution()
@@ -397,6 +399,11 @@ class SessionControlsOverlay(
             tiles.add(
                 Tile(privacyLabel, state.privacyActive) {
                     actions.onTogglePrivacyScreen()
+                }
+            )
+            tiles.add(
+                Tile(if (state.micActive) "麦克风·开" else "麦克风直连", state.micActive) {
+                    actions.onToggleMic()
                 }
             )
             tiles.add(

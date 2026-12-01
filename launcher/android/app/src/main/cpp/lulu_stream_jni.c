@@ -3,6 +3,7 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <opus.h>
 #include <opus_multistream.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -764,4 +765,75 @@ Java_com_lulu_remote_stream_MoonlightBridge_nativeSendControllerEvent(
         rightStickX,
         rightStickY
     );
+}
+
+// --- M5.2 Microphone Opus encoder exports (reuses embedded libopus) --------
+
+JNIEXPORT jlong JNICALL
+Java_com_lulu_remote_stream_MoonlightBridge_nativeMicEncoderCreate(
+    JNIEnv* env,
+    jclass clazz,
+    jint sampleRate,
+    jint channels,
+    jint bitrateBps
+) {
+    int err = OPUS_OK;
+    OpusEncoder* enc = opus_encoder_create(
+        sampleRate > 0 ? sampleRate : 48000,
+        channels == 2 ? 2 : 1,
+        OPUS_APPLICATION_VOIP,
+        &err
+    );
+    if (!enc || err != OPUS_OK) {
+        LOGE("opus_encoder_create failed: %d", err);
+        return 0;
+    }
+    opus_encoder_ctl(enc, OPUS_SET_BITRATE(bitrateBps > 0 ? bitrateBps : 32000));
+    opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1));
+    opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+    return (jlong)(intptr_t)enc;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lulu_remote_stream_MoonlightBridge_nativeMicEncoderEncode(
+    JNIEnv* env,
+    jclass clazz,
+    jlong handle,
+    jshortArray jpcm,
+    jint frameSamples,
+    jbyteArray jout
+) {
+    OpusEncoder* enc = (OpusEncoder*)(intptr_t)handle;
+    if (!enc || !jpcm || !jout || frameSamples <= 0) return -1;
+    jsize outCap = (*env)->GetArrayLength(env, jout);
+    if (outCap <= 0) return -1;
+    jshort* pcm = (*env)->GetShortArrayElements(env, jpcm, NULL);
+    jbyte* out = (*env)->GetByteArrayElements(env, jout, NULL);
+    if (!pcm || !out) {
+        if (pcm) (*env)->ReleaseShortArrayElements(env, jpcm, pcm, JNI_ABORT);
+        if (out) (*env)->ReleaseByteArrayElements(env, jout, out, JNI_ABORT);
+        return -1;
+    }
+    int encoded = opus_encode(
+        enc,
+        (const opus_int16*)pcm,
+        (int)frameSamples,
+        (unsigned char*)out,
+        (opus_int32)outCap
+    );
+    (*env)->ReleaseShortArrayElements(env, jpcm, pcm, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, jout, out, encoded > 0 ? 0 : JNI_ABORT);
+    return (jint)encoded;
+}
+
+JNIEXPORT void JNICALL
+Java_com_lulu_remote_stream_MoonlightBridge_nativeMicEncoderDestroy(
+    JNIEnv* env,
+    jclass clazz,
+    jlong handle
+) {
+    OpusEncoder* enc = (OpusEncoder*)(intptr_t)handle;
+    if (enc) {
+        opus_encoder_destroy(enc);
+    }
 }

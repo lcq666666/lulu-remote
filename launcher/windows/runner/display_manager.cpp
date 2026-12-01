@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "display_manager.h"
 
+#include <mmsystem.h>
+
 #include <algorithm>
 #include <cwctype>
 #include <map>
@@ -244,4 +246,26 @@ bool DisplayManager::TriggerSendSas() {
   fn(FALSE);
   ::FreeLibrary(mod);
   return true;
+}
+
+std::vector<AudioOutputEntry> DisplayManager::ListAudioOutputs() {
+  std::vector<AudioOutputEntry> outputs;
+  const UINT count = ::waveOutGetNumDevs();
+  for (UINT i = 0; i < count && outputs.size() < 32; ++i) {
+    WAVEOUTCAPSW caps{};
+    if (::waveOutGetDevCapsW(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) {
+      continue;
+    }
+    const std::wstring wide_name(caps.szPname);
+    const bool is_virtual =
+        ContainsCaseInsensitive(wide_name, L"cable input") ||
+        ContainsCaseInsensitive(wide_name, L"vb-audio") ||
+        ContainsCaseInsensitive(wide_name, L"virtual audio") ||
+        ContainsCaseInsensitive(wide_name, L"voicemeeter") ||
+        ContainsCaseInsensitive(wide_name, L"steam streaming") ||
+        ContainsCaseInsensitive(wide_name, L"virtual cable");
+    outputs.push_back(
+        {static_cast<int>(i), Utf8FromUtf16(caps.szPname), is_virtual});
+  }
+  return outputs;
 }

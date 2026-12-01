@@ -46,6 +46,12 @@ class HostControlBridge(
         val gpuName: String,
         val uptimeSeconds: Long
     )
+    data class MicGrant(
+        val port: Int,
+        val token: String,
+        val virtualCableDetected: Boolean,
+        val selectedDevice: String
+    )
 
     companion object {
         private val random = SecureRandom()
@@ -60,9 +66,12 @@ class HostControlBridge(
         }
 
         /** Computes the `qg-ctrl-v1` HMAC-SHA256 hex digest matching Dart `HostControlServer`. */
-        fun computeProof(keyBase64Url: String, fields: List<String>): String {
+        fun computeProof(keyBase64Url: String, fields: List<String>): String =
+            computeProofWithPrefix("qg-ctrl-v1", keyBase64Url, fields)
+
+        fun computeProofWithPrefix(prefix: String, keyBase64Url: String, fields: List<String>): String {
             val keyBytes = decodeBase64Url(keyBase64Url)
-            val payload = buildJsonStringArray(listOf("qg-ctrl-v1") + fields)
+            val payload = buildJsonStringArray(listOf(prefix) + fields)
             val mac = Mac.getInstance("HmacSHA256")
             mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
             val digest = mac.doFinal(payload.toByteArray(StandardCharsets.UTF_8))
@@ -248,6 +257,65 @@ class HostControlBridge(
 
     fun sendSas(): Boolean =
         call("POST", "/v1/system/sas", JSONObject())?.optBoolean("ok", false) == true
+
+    fun startMicSession(): MicGrant? {
+        val json = callMic("POST", "/v1/mic/session") ?: return null
+        val port = json.optInt("port", 0)
+        val token = json.optString("token", "")
+        if (port <= 0 || token.length != 43) return null
+        return MicGrant(
+            port = port,
+            token = token,
+            virtualCableDetected = json.optBoolean("virtualCableDetected", false),
+            selectedDevice = json.optString("selectedDevice", "")
+        )
+    }
+
+    fun stopMicSession(): Boolean = callMic("POST", "/v1/mic/stop") != null
+
+    private fun callMic(method: String, path: String): JSONObject? {
+        val hello = generateNonce()
+        val chConn = open("http://$hostAddress:$port/v1/mic/challenge", "GET")
+        val challenge = try {
+            chConn.setRequestProperty("x-qg-mic-nonce", hello)
+            chConn.setRequestProperty(
+                "x-qg-mic-proof",
+                computeProofWithPrefix("qg-mic-v1", controlCode, listOf("hello", hello))
+            )
+            if (chConn.responseCode != 200) return null
+            val json = JSONObject(readStream(chConn))
+            val c = json.optString("challenge", "")
+            val p = json.optString("proof", "")
+            val expected = computeProofWithPrefix("qg-mic-v1", controlCode, listOf("ready", hello, c))
+            if (c.length == 43 && constantTimeEquals(p, expected)) c else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            chConn.disconnect()
+        } ?: return null
+
+        val conn = open("http://$hostAddress:$port$path", method)
+        return try {
+            conn.setRequestProperty("x-qg-mic-nonce", challenge)
+            conn.setRequestProperty(
+                "x-qg-mic-proof",
+                computeProofWithPrefix("qg-mic-v1", controlCode, listOf("$method:$path", challenge))
+            )
+            if (method == "POST") {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(0)
+            }
+            if (conn.responseCode !in 200..299) return null
+            val json = JSONObject(readStream(conn))
+            val proof = json.optString("proof", "")
+            val expected = computeProofWithPrefix("qg-mic-v1", controlCode, listOf("ok", challenge, path))
+            if (constantTimeEquals(proof, expected)) json else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     private fun call(method: String, path: String, body: JSONObject? = null): JSONObject? {
         val challenge = fetchChallenge() ?: return null

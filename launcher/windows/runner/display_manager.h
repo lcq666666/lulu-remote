@@ -34,6 +34,12 @@ struct HardwareTelemetrySnapshot {
   int64_t uptime_seconds = 0;
 };
 
+struct AudioOutputEntry {
+  int id = 0;
+  std::string name;
+  bool is_virtual = false;
+};
+
 class DisplayManager {
  public:
   std::vector<DisplayInfoEntry> ListDisplays() const;
@@ -45,6 +51,7 @@ class DisplayManager {
   bool HasSavedSnapshots() const { return !saved_originals_.empty(); }
 
   HardwareTelemetrySnapshot ReadHardwareTelemetry();
+  static std::vector<AudioOutputEntry> ListAudioOutputs();
   static bool TriggerSendSas();
 
  private:

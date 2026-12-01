@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/file_transfer_host.dart';
 import '../services/host_control_service.dart';
+import '../services/mic_passthrough_service.dart';
 import '../services/power_service.dart';
 import 'lulu_ui.dart';
 
@@ -16,9 +18,12 @@ class PowerSettings extends StatefulWidget {
 class _PowerSettingsState extends State<PowerSettings> {
   final _access = PowerAccess.instance;
   final _clipboard = ClipboardAccess.instance;
+  final _mic = MicAccess.instance;
   final _host = FileTransferHost.instance;
   bool? _enabled;
   bool _clipboardEnabled = false;
+  bool _micEnabled = false;
+  bool _virtualCableDetected = false;
   bool _busy = false;
 
   @override
@@ -27,10 +32,14 @@ class _PowerSettingsState extends State<PowerSettings> {
     _change(() async {
       final enabled = await _access.isEnabled();
       final clip = await _clipboard.isEnabled();
+      final mic = await _mic.isEnabled();
+      final outputs = await MicPassthroughServer.listWindowsAudioOutputs();
       if (mounted) {
         setState(() {
           _enabled = enabled;
           _clipboardEnabled = clip;
+          _micEnabled = mic;
+          _virtualCableDetected = outputs.any((d) => d.isVirtual);
         });
       }
     });
@@ -83,6 +92,32 @@ class _PowerSettingsState extends State<PowerSettings> {
                         if (mounted) setState(() => _clipboardEnabled = value);
                       }),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('麦克风直连接收（Opus 语音）'),
+              subtitle: Text(_virtualCableDetected
+                  ? '已检测到虚拟声卡驱动，开启后支持控制端手机/电脑语音直连本机。'
+                  : '未检测到免费虚拟声卡（VB-Cable），需先安装虚拟声卡驱动供会议/游戏使用。'),
+              value: _micEnabled,
+              onChanged: _busy
+                  ? null
+                  : (value) => _change(() async {
+                        await _mic.setEnabled(value);
+                        if (mounted) setState(() => _micEnabled = value);
+                      }),
+            ),
+            if (!_virtualCableDetected)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextButton.icon(
+                  onPressed: () => launchUrl(
+                    Uri.parse(vbCableInstallGuideUrl),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  icon: const Icon(Icons.download_outlined, size: 17),
+                  label: const Text('获取免费 VB-Cable 虚拟声卡驱动'),
+                ),
+              ),
             Wrap(spacing: 8, runSpacing: 8, children: [
               OutlinedButton(
                   onPressed: _busy ? null : () => _change(() => _copy(false)),
