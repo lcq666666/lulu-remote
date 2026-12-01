@@ -6,7 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.net.VpnService
-import com.lulu.remote.mesh.LuluMeshManager
+import com.lulu.remote.mesh.LuluMeshIpcClient
 import com.lulu.remote.stream.MoonlightBridge
 import com.lulu.remote.stream.StreamActivity
 import io.flutter.embedding.android.FlutterActivity
@@ -51,15 +51,15 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "status" -> {
-                        LuluMeshManager.fetchStatusAsync(this) { map ->
-                            runOnUiThread { result.success(map) }
+                        LuluMeshIpcClient.status(this) { map ->
+                            result.success(map)
                         }
                     }
                     "connect" -> {
                         val controlUrl = call.argument<String>("controlUrl") ?: ""
                         val authKey = call.argument<String>("authKey") ?: ""
                         val hostname = call.argument<String>("hostname") ?: ""
-                        if (!LuluMeshManager.isAvailable()) {
+                        if (!LuluMeshIpcClient.isPackaged()) {
                             result.success(
                                 mapOf(
                                     "available" to false,
@@ -99,19 +99,19 @@ class MainActivity : FlutterActivity() {
                             @Suppress("DEPRECATION")
                             startActivityForResult(prepareIntent, REQ_VPN_PREPARE)
                         } else {
-                            LuluMeshManager.connectAsync(this, controlUrl, authKey, hostname) { map ->
-                                runOnUiThread { result.success(map) }
+                            LuluMeshIpcClient.connect(this, controlUrl, authKey, hostname) { map ->
+                                result.success(map)
                             }
                         }
                     }
                     "disconnect" -> {
-                        LuluMeshManager.disconnectAsync(this) { map ->
-                            runOnUiThread { result.success(map) }
+                        LuluMeshIpcClient.disconnect(this) { map ->
+                            result.success(map)
                         }
                     }
                     "logout" -> {
-                        LuluMeshManager.logoutAsync(this) { map ->
-                            runOnUiThread { result.success(map) }
+                        LuluMeshIpcClient.logout(this) { map ->
+                            result.success(map)
                         }
                     }
                     else -> result.notImplemented()
@@ -170,9 +170,9 @@ class MainActivity : FlutterActivity() {
                     "androidConnectionApps" -> result.success(
                         mapOf(
                             "builtinStream" to isBuiltInStreamReady(),
-                            "builtinMesh" to LuluMeshManager.isAvailable(),
-                            "builtinMeshConnected" to LuluMeshManager.isConnectedCached(),
-                            "builtinMeshIp" to LuluMeshManager.selfIpCached(),
+                            "builtinMesh" to LuluMeshIpcClient.isPackaged(),
+                            "builtinMeshConnected" to LuluMeshIpcClient.isConnectedCached(),
+                            "builtinMeshIp" to LuluMeshIpcClient.selfIpCached(),
                             "tailscale" to (packageManager.getLaunchIntentForPackage("com.tailscale.ipn") != null),
                             "zerotier" to (packageManager.getLaunchIntentForPackage("com.zerotier.one") != null),
                             "natpierce" to (packageManager.getLaunchIntentForPackage("com.natpierce.natpierce") != null),
@@ -205,13 +205,13 @@ class MainActivity : FlutterActivity() {
             pendingVpnConnect = null
             if (pending != null) {
                 if (resultCode == Activity.RESULT_OK) {
-                    LuluMeshManager.connectAsync(
+                    LuluMeshIpcClient.connect(
                         this,
                         pending.controlUrl,
                         pending.authKey,
                         pending.hostname,
                     ) { map ->
-                        runOnUiThread { pending.result.success(map) }
+                        pending.result.success(map)
                     }
                 } else {
                     pending.result.success(

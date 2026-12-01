@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
 import '../models/device.dart';
+import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/mesh_status_service.dart';
 import '../services/moonlight_launcher.dart';
@@ -123,8 +124,7 @@ class _PairingScreenState extends State<PairingScreen> {
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('LULU 配对成功'),
-          content: Text(
-              Platform.isAndroid ? '需先在 Moonlight 内配对一次（验证中）。' : '现在可以回首页点连接。'),
+          content: const Text('现在可以回首页点击设备卡片直接连接桌面。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -189,7 +189,15 @@ class _PairingScreenState extends State<PairingScreen> {
     final target = '${device.meshAddress}:${device.sunshinePort}';
     final kind = NetworkKind.detect(device.meshAddress);
     Future<bool> missingNetwork() async {
-      if (!Platform.isWindows || kind == null || kind == NetworkKind.lan) {
+      if (kind == null || kind == NetworkKind.lan) {
+        return false;
+      }
+      if (Platform.isAndroid && kind == NetworkKind.tailscale) {
+        final meshStatus = await BuiltInMeshService().status();
+        if (meshStatus.isConnected) return false;
+        return !local.any((ip) => ip.network == NetworkKind.tailscale);
+      }
+      if (!Platform.isWindows) {
         return false;
       }
       if (kind == NetworkKind.tailscale) {
@@ -199,8 +207,10 @@ class _PairingScreenState extends State<PairingScreen> {
       return !local.any((ip) => ip.network == kind);
     }
 
-    final timeoutMessage = '连接 $target 超时。请确认两台电脑在同一网络，并检查对方防火墙是否放行远程连接。';
-    final missingMessage = '本机还没接入 ${kind?.label}。请先连接与对方相同的网络。';
+    final timeoutMessage = '连接 $target 超时。请确认两台设备在同一网络，并检查对方防火墙是否放行远程连接。';
+    final missingMessage = Platform.isAndroid && kind == NetworkKind.tailscale
+        ? '目标地址是 Tailscale 跨网地址，但手机尚未接入组网。请先点底部「连接设置 → 内置跨网组网」登录上线，或在同 Wi-Fi 下改填电脑局域网 IP（192.168.x.x）。'
+        : '本机还没接入 ${kind?.label}。请先连接与对方相同的网络。';
     try {
       final socket = await Socket.connect(
           device.meshAddress, device.sunshinePort,

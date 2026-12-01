@@ -81,6 +81,11 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
       setState(() => _error = 'Sunshine 端口请填 6–65535，网页端口请填 1–65535。');
       return;
     }
+    if (sunshinePort == 47990 || sunshinePort == 47900) {
+      setState(() => _error =
+          'Sunshine 主连接端口默认应为 47989（47990 是网页管理端口，请将此处保持为 47989，并在下方「高级设置」核对网页端口）。');
+      return;
+    }
     setState(() => _saving = true);
     final mesh = MeshStatusService();
     try {

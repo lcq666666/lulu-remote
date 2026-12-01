@@ -165,13 +165,19 @@ void main() {
       );
       expect(
         RegExp(
-          r'<service[^>]*android:name="\.mesh\.LuluMeshVpnService"[^>]*android:exported="false"[^>]*android:permission="android\.permission\.BIND_VPN_SERVICE"',
+          r'<service[^>]*android:name="\.mesh\.LuluMeshVpnService"[^>]*android:exported="false"[^>]*android:process=":mesh"[^>]*android:permission="android\.permission\.BIND_VPN_SERVICE"',
           dotAll: true,
         ).hasMatch(xml),
         isTrue,
         reason:
-            'LuluMeshVpnService must remain non-exported and protected by BIND_VPN_SERVICE',
+            'LuluMeshVpnService must remain non-exported, isolated in :mesh, and protected by BIND_VPN_SERVICE',
       );
+      final proguard = File('android/app/proguard-rules.pro');
+      expect(proguard.existsSync(), isTrue);
+      final rules = proguard.readAsStringSync();
+      expect(rules, contains('com.lulu.remote.stream.MoonlightBridge'));
+      expect(rules, contains('libtailscale.**'));
+      expect(rules, contains('go.**'));
     });
 
     test('pubspec.yaml version conforms to CI installer and release schema',

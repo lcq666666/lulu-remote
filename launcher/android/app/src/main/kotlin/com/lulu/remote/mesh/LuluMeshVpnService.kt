@@ -11,6 +11,12 @@ import android.net.IpPrefix
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.system.OsConstants
 import com.lulu.remote.MainActivity
 import libtailscale.Libtailscale
@@ -29,6 +35,7 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
     companion object {
         const val ACTION_START_VPN = "com.lulu.remote.mesh.START_VPN"
         const val ACTION_STOP_VPN = "com.lulu.remote.mesh.STOP_VPN"
+        const val ACTION_BIND_CONTROL = "com.lulu.remote.mesh.BIND_CONTROL"
         private const val CHANNEL_ID = "lulu_mesh_vpn"
         private const val NOTIFICATION_ID = 47996
     }
@@ -36,6 +43,60 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
     private val instanceId: String = UUID.randomUUID().toString()
     @Volatile
     private var closed = false
+
+    private val controlMessenger: Messenger by lazy {
+        Messenger(
+            object : Handler(Looper.getMainLooper()) {
+                override fun handleMessage(msg: Message) {
+                    val replyTo = msg.replyTo ?: return
+                    val reqId = msg.arg1
+                    val data = msg.data ?: Bundle()
+                    val sendReply: (LuluMeshStatusParser.MeshSnapshot) -> Unit = { snap ->
+                        try {
+                            val reply = Message.obtain(null, LuluMeshIpcClient.MSG_REPLY, reqId, 0).apply {
+                                this.data = Bundle().apply {
+                                    putString(LuluMeshIpcClient.KEY_SNAPSHOT_JSON, snap.toJsonString())
+                                }
+                            }
+                            replyTo.send(reply)
+                        } catch (_: Throwable) {
+                            // Caller may have unbound.
+                        }
+                    }
+                    when (msg.what) {
+                        LuluMeshIpcClient.MSG_STATUS -> {
+                            LuluMeshManager.fetchSnapshotAsync(applicationContext, sendReply)
+                        }
+                        LuluMeshIpcClient.MSG_CONNECT -> {
+                            val controlUrl = data.getString(LuluMeshIpcClient.KEY_CONTROL_URL) ?: ""
+                            val authKey = data.getString(LuluMeshIpcClient.KEY_AUTH_KEY) ?: ""
+                            val hostname = data.getString(LuluMeshIpcClient.KEY_HOSTNAME) ?: ""
+                            LuluMeshManager.connectSnapshotAsync(
+                                applicationContext,
+                                controlUrl,
+                                authKey,
+                                hostname,
+                                sendReply,
+                            )
+                        }
+                        LuluMeshIpcClient.MSG_DISCONNECT -> {
+                            LuluMeshManager.disconnectSnapshotAsync(applicationContext, sendReply)
+                        }
+                        LuluMeshIpcClient.MSG_LOGOUT -> {
+                            LuluMeshManager.logoutSnapshotAsync(applicationContext, sendReply)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    override fun onBind(intent: Intent?): IBinder? {
+        if (intent?.action == ACTION_BIND_CONTROL) {
+            return controlMessenger.binder
+        }
+        return super.onBind(intent)
+    }
 
     override fun id(): String = instanceId
 
@@ -45,7 +106,6 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
 
     override fun onCreate() {
         super.onCreate()
-        LuluMeshManager.ensureInitialized(applicationContext)
         LuluMeshManager.setUnderlyingNetworkListener { network ->
             applyUnderlyingNetwork(network)
         }

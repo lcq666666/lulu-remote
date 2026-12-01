@@ -9,6 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import go.Seq
 import libtailscale.Application
 import libtailscale.InputStream
 import libtailscale.Libtailscale
@@ -57,7 +58,7 @@ object LuluMeshManager {
     private var appContextRef: Context? = null
 
     fun isAvailable(): Boolean = try {
-        Class.forName("libtailscale.Libtailscale")
+        Class.forName("libtailscale.Libtailscale", false, LuluMeshManager::class.java.classLoader)
         true
     } catch (_: Throwable) {
         false
@@ -110,6 +111,11 @@ object LuluMeshManager {
                 activeNetworkProvider = { cachedDefaultNetwork },
             )
             registerNetworkCallback(appCtx)
+            try {
+                Seq.setContext(appCtx)
+            } catch (_: Throwable) {
+                // Best-effort gomobile context registration before Go init.
+            }
             val app = Libtailscale.start(dataDir.absolutePath, "", false, tsAppCtx)
             appInstance = app
             startNotificationWatcher(app)
@@ -117,19 +123,21 @@ object LuluMeshManager {
         return appInstance != null
     }
 
-    fun fetchStatusAsync(context: Context, callback: (Map<String, Any?>) -> Unit) {
+    fun fetchSnapshotAsync(
+        context: Context,
+        callback: (LuluMeshStatusParser.MeshSnapshot) -> Unit,
+    ) {
         ioExecutor.execute {
-            val map = fetchStatusSync(context)
-            callback(map)
+            callback(fetchSnapshotSync(context))
         }
     }
 
-    fun connectAsync(
+    fun connectSnapshotAsync(
         context: Context,
         controlUrl: String,
         authKey: String,
         hostname: String,
-        callback: (Map<String, Any?>) -> Unit,
+        callback: (LuluMeshStatusParser.MeshSnapshot) -> Unit,
     ) {
         ioExecutor.execute {
             try {
@@ -138,7 +146,7 @@ object LuluMeshManager {
                         LuluMeshStatusParser.MeshSnapshot(
                             available = false,
                             error = "内置 Tailscale 引擎未加载。",
-                        ).toFlutterMap(),
+                        ),
                     )
                     return@execute
                 }
@@ -166,7 +174,6 @@ object LuluMeshManager {
                     callLocalApi("PATCH", "/localapi/v0/prefs", prefsBody, timeoutMs = 10000)
                 }
 
-                // Give the state machine a brief window to transition and emit BrowseToURL if NeedsLogin.
                 Thread.sleep(500)
                 var snapshot = querySnapshot()
                 if (cleanKey.isEmpty() &&
@@ -183,7 +190,7 @@ object LuluMeshManager {
                     }
                 }
                 updateCachedState(snapshot)
-                callback(snapshot.toFlutterMap())
+                callback(snapshot)
             } catch (t: Throwable) {
                 callback(
                     LuluMeshStatusParser.MeshSnapshot(
@@ -191,13 +198,16 @@ object LuluMeshManager {
                         vpnActive = vpnActive,
                         controlUrl = lastControlUrl,
                         error = t.message ?: "启动内置组网失败。",
-                    ).toFlutterMap(),
+                    ),
                 )
             }
         }
     }
 
-    fun disconnectAsync(context: Context, callback: (Map<String, Any?>) -> Unit) {
+    fun disconnectSnapshotAsync(
+        context: Context,
+        callback: (LuluMeshStatusParser.MeshSnapshot) -> Unit,
+    ) {
         ioExecutor.execute {
             try {
                 if (appInstance != null) {
@@ -211,20 +221,23 @@ object LuluMeshManager {
                 stopVpnService(context)
                 vpnActive = false
                 lastConnected = false
-                callback(fetchStatusSync(context))
+                callback(fetchSnapshotSync(context))
             } catch (t: Throwable) {
                 callback(
                     LuluMeshStatusParser.MeshSnapshot(
                         available = isAvailable(),
                         vpnActive = false,
                         error = t.message ?: "断开内置组网失败。",
-                    ).toFlutterMap(),
+                    ),
                 )
             }
         }
     }
 
-    fun logoutAsync(context: Context, callback: (Map<String, Any?>) -> Unit) {
+    fun logoutSnapshotAsync(
+        context: Context,
+        callback: (LuluMeshStatusParser.MeshSnapshot) -> Unit,
+    ) {
         ioExecutor.execute {
             try {
                 if (appInstance != null) {
@@ -235,47 +248,45 @@ object LuluMeshManager {
                 vpnActive = false
                 lastConnected = false
                 lastSelfIp = ""
-                callback(fetchStatusSync(context))
+                callback(fetchSnapshotSync(context))
             } catch (t: Throwable) {
                 callback(
                     LuluMeshStatusParser.MeshSnapshot(
                         available = isAvailable(),
                         vpnActive = false,
                         error = t.message ?: "退出内置组网账号失败。",
-                    ).toFlutterMap(),
+                    ),
                 )
             }
         }
     }
 
-    private fun fetchStatusSync(context: Context): Map<String, Any?> {
+    private fun fetchSnapshotSync(context: Context): LuluMeshStatusParser.MeshSnapshot {
         if (!isAvailable()) {
             return LuluMeshStatusParser.MeshSnapshot(
                 available = false,
                 backendState = "Unavailable",
-            ).toFlutterMap()
+            )
         }
-        // Only start Go backend eagerly if already initialized; otherwise report ready-stopped
-        // so LAN-only users incur zero background Go overhead until they open Built-in Mesh.
         if (appInstance == null) {
             return LuluMeshStatusParser.MeshSnapshot(
                 available = true,
                 backendState = "Stopped",
                 vpnActive = false,
                 controlUrl = lastControlUrl,
-            ).toFlutterMap()
+            )
         }
         return try {
             val snapshot = querySnapshot()
             updateCachedState(snapshot)
-            snapshot.toFlutterMap()
+            snapshot
         } catch (t: Throwable) {
             LuluMeshStatusParser.MeshSnapshot(
                 available = true,
                 vpnActive = vpnActive,
                 controlUrl = lastControlUrl,
                 error = t.message,
-            ).toFlutterMap()
+            )
         }
     }
 

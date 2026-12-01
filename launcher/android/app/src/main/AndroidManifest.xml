@@ -51,6 +51,7 @@
         <service
             android:name=".mesh.LuluMeshVpnService"
             android:exported="false"
+            android:process=":mesh"
             android:foregroundServiceType="systemExempted"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>

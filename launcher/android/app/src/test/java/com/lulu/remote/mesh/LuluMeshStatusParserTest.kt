@@ -118,4 +118,30 @@ class LuluMeshStatusParserTest {
         assertNull(TailscaleStateCipher.decodeFrame(""))
         assertNull(TailscaleStateCipher.decodeFrame("not-valid-base64!!!"))
     }
+
+    @Test
+    fun snapshotIpcJsonRoundTripsCleanly() {
+        val original = LuluMeshStatusParser.MeshSnapshot(
+            available = true,
+            backendState = "Running",
+            vpnActive = true,
+            selfIp = "100.64.2.5",
+            selfHostname = "phone",
+            tailnetName = "lab.ts.net",
+            authUrl = "",
+            controlUrl = "https://hs.lab.edu",
+            peers = listOf(
+                LuluMeshStatusParser.PeerInfo(
+                    hostname = "lab-pc",
+                    dnsName = "lab-pc.lab.ts.net.",
+                    ip = "100.64.2.10",
+                    online = true,
+                    os = "windows",
+                ),
+            ),
+            error = null,
+        )
+        val decoded = LuluMeshStatusParser.fromSnapshotJson(original.toJsonString())
+        assertEquals(original, decoded)
+    }
 }

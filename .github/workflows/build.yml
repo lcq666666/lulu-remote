@@ -338,6 +338,32 @@ jobs:
           aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
           python3 launcher/test/native/test_android_backup_policy.py
           python3 launcher/test/native/test_android_backup_policy.py --apk "$aapt2" android-dist/LULU-Remote-*.apk
+      - name: Verify R8 preserved JNI callbacks & embedded libraries in APK
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          apks = glob.glob('android-dist/LULU-Remote-*.apk')
+          assert len(apks) == 1, f'Unexpected APKs: {apks}'
+          with zipfile.ZipFile(apks[0]) as z:
+              names = set(z.namelist())
+              for lib in (
+                  'lib/arm64-v8a/liblulu_stream.so',
+                  'lib/arm64-v8a/libgojni.so',
+                  'lib/armeabi-v7a/liblulu_stream.so',
+                  'lib/armeabi-v7a/libgojni.so',
+              ):
+                  assert lib in names, f'Missing native library {lib}'
+              dex_blob = b''.join(z.read(n) for n in names if n.endswith('.dex'))
+              for sym in (
+                  b'onStageStarting',
+                  b'onVideoSubmitDecodeUnit',
+                  b'Llibtailscale/Libtailscale;',
+                  b'Lgo/Seq;',
+                  b'Lcom/lulu/remote/mesh/LuluMeshIpcClient;',
+              ):
+                  assert sym in dex_blob, f'R8 stripped required JNI symbol {sym!r}'
+          print('Verified JNI callbacks and embedded Moonlight + Tailscale native libraries in APK')
+          PY
       - name: Verify the APK signature
         run: |
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"

@@ -5,10 +5,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Pure Kotlin JSON parser for Tailscale LocalAPI `/localapi/v0/status`,
- * `/localapi/v0/prefs`, and `ipn.Notify` payloads.
+ * Pure Kotlin JSON parser and IPC serializer for Tailscale LocalAPI
+ * `/localapi/v0/status`, `/localapi/v0/prefs`, `ipn.Notify`, and cross-process
+ * (`:mesh` <-> main UI) snapshot transport.
  *
- * Kept free of Android framework dependencies so it is directly unit-tested on JVM.
+ * Kept free of Android framework and `libtailscale` dependencies so it runs
+ * safely in both processes and is directly unit-tested on JVM.
  */
 object LuluMeshStatusParser {
 
@@ -26,6 +28,14 @@ object LuluMeshStatusParser {
             "online" to online,
             "os" to os,
         )
+
+        fun toJsonObject(): JSONObject = JSONObject().apply {
+            put("hostname", hostname)
+            put("dnsName", dnsName)
+            put("ip", ip)
+            put("online", online)
+            put("os", os)
+        }
     }
 
     data class MeshSnapshot(
@@ -51,6 +61,56 @@ object LuluMeshStatusParser {
             "controlUrl" to controlUrl,
             "peers" to peers.map { it.toFlutterMap() },
             "error" to error,
+        )
+
+        fun toJsonString(): String = JSONObject().apply {
+            put("available", available)
+            put("backendState", backendState)
+            put("vpnActive", vpnActive)
+            put("selfIp", selfIp)
+            put("selfHostname", selfHostname)
+            put("tailnetName", tailnetName)
+            put("authUrl", authUrl)
+            put("controlUrl", controlUrl)
+            put("peers", JSONArray().apply { peers.forEach { put(it.toJsonObject()) } })
+            if (error != null) put("error", error)
+        }.toString()
+    }
+
+    fun fromSnapshotJson(rawJson: String): MeshSnapshot {
+        val obj = try {
+            JSONObject(rawJson)
+        } catch (_: Throwable) {
+            return MeshSnapshot(available = true, backendState = "Stopped", error = "无法解析组网状态。")
+        }
+        val peers = mutableListOf<PeerInfo>()
+        val arr = obj.optJSONArray("peers")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                peers.add(
+                    PeerInfo(
+                        hostname = p.optString("hostname", ""),
+                        dnsName = p.optString("dnsName", ""),
+                        ip = p.optString("ip", ""),
+                        online = p.optBoolean("online", false),
+                        os = p.optString("os", ""),
+                    ),
+                )
+            }
+        }
+        val err = obj.optString("error", "").trim().ifEmpty { null }
+        return MeshSnapshot(
+            available = obj.optBoolean("available", false),
+            backendState = obj.optString("backendState", "Stopped"),
+            vpnActive = obj.optBoolean("vpnActive", false),
+            selfIp = obj.optString("selfIp", ""),
+            selfHostname = obj.optString("selfHostname", ""),
+            tailnetName = obj.optString("tailnetName", ""),
+            authUrl = obj.optString("authUrl", ""),
+            controlUrl = obj.optString("controlUrl", ""),
+            peers = peers,
+            error = err,
         )
     }
 
