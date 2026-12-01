@@ -40,7 +40,7 @@
 - [ ] F03 在线激活降级：设置检查清单和 README 明说激活只用于官方版本管理，源码可编译绕过，不宣传防复制。
 - [ ] 验收：`flutter analyze` 干净，`flutter test` 全过，`dart analyze` / `dart test` 全过，CI 只出一个 APK，安装后配对、连接、断开正常。真机结果由用户填写。
 
-本地进度（2026-12-01，Flutter 3.22.3 / Dart 3.4.4）：`flutter analyze` 无问题；启动器 108 项测试全过（含新增 4 项进程内配对测试）；`dart analyze lib bin test` 无问题，配对模块 15 项测试全过。CI 单 APK 与真机结果待补。
+本地进度（2026-12-01，Flutter 3.22.3 / Dart 3.4.4）：`flutter analyze` 无问题；启动器 108 项测试全过（含新增 4 项进程内配对测试）；`dart analyze lib bin test` 无问题，配对模块 15 项测试全过。GitHub Actions 运行 `46592360783`（提交 `6c2db75`）全绿：test / activation-server / build-windows / build-android 均通过，release 按非标签跳过；`android-apk` 产物只有一个 `LULU-Remote-*.apk`（23.8 MB），`Verify the single Android package and version` 通过。真机（配对、连接、断开）待用户填写。
 
 ### F01 隐私屏（三档）
 
