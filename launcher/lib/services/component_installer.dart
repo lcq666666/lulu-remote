@@ -36,10 +36,8 @@ class ComponentInstaller {
       Uri.parse('https://github.com/moonlight-stream/moonlight-qt/releases');
   static final _tailscaleDownload =
       Uri.parse('https://tailscale.com/download/windows');
-  static final _moonlightPlayStore =
-      Uri.parse('https://play.google.com/store/apps/details?id=com.limelight');
-  static final _tailscalePlayStore = Uri.parse(
-      'https://play.google.com/store/apps/details?id=com.tailscale.ipn');
+  static final _tailscaleDirectDownload =
+      Uri.parse('https://pkgs.tailscale.com/stable/');
 
   /// Non-optional checks that are currently failing.
   Future<List<SetupCheck>> missingComponents() async {
@@ -139,21 +137,15 @@ class ComponentInstaller {
   }
 
   Future<String> _installMissingAndroid(List<SetupCheck> missing) async {
-    // Android cannot silently install another app. One tap opens the
-    // Play Store page; the user taps Install there. Say so in the UI.
     final lines = <String>[];
     for (final check in missing) {
-      if (check.title.contains('Moonlight')) {
-        await launchUrl(_moonlightPlayStore,
+      if (check.title.contains('Tailscale') && check.fixUrl != null) {
+        await launchUrl(_tailscaleDirectDownload,
             mode: LaunchMode.externalApplication);
-        lines.add('Moonlight：已打开 Play 商店，点“安装”即可（安卓不允许静默安装）。');
-      } else if (check.title.contains('Tailscale')) {
-        await launchUrl(_tailscalePlayStore,
-            mode: LaunchMode.externalApplication);
-        lines.add('Tailscale：已打开 Play 商店，点“安装”即可（安卓不允许静默安装）。');
+        lines.add('已通过浏览器打开 Tailscale 官方下载页；也可直接使用 LULU 内置组网无需安装外部应用。');
       }
     }
-    return lines.isEmpty ? '安卓端暂无可一键打开的组件。' : lines.join('\n');
+    return lines.isEmpty ? '安卓单 APK 已内置核心串流与组网引擎，无需额外安装组件。' : lines.join('\n');
   }
 
   /// The component installers the LULU installer keeps under

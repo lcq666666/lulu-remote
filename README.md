@@ -9,7 +9,7 @@
 ## v0.4 核心特性
 
 ### 1. 真·单包开箱即用（Windows + Android）
-- **Android 单 APK 内置串流引擎**：内置 `moonlight-common-c` + `mbedTLS 3.6.2` + `libopus 1.5.2` + `MediaCodec` 零拷贝硬解 + `AudioTrack` 低延迟音频与同进程配对；**仅需安装 1 个 APK**，不再需要外部 Moonlight Android 或独立配对伴侣 APK。
+- **Android 单 APK 内置串流引擎 + 内置组网内核**：内置 `moonlight-common-c` + `mbedTLS 3.6.2` + `libopus 1.5.2` + `MediaCodec` 零拷贝硬解 + `AudioTrack` 低延迟音频 + `libtailscale`（Tailscale / Headscale 私有组网内核与按应用分流 `VpnService`）+ 同进程配对；**全场景（局域网 + 跨网）仅需安装 1 个 APK，彻底不依赖 Google Play 或任何外部 App**。
 - **Windows 统一同进程配对 + 悬浮协作胶囊条**：移除独立 `lulu_pairing_worker.exe`；串流时自动复用随包 Moonlight Qt 的桌面级低延迟性能，并在屏幕顶部居中弹出置顶不抢焦点的「悬浮协作胶囊条」，一键切换防窥、自适应分辨率、双栏文件、剪贴板、`Ctrl+Alt+Del` 与锁屏。
 - **现代视觉与多网择优**：16:9 视觉设备卡片、分组筛选芯片、可选本地缩略图缓存（默认关闭）；单台设备可登记多条私网候选地址（LAN / Tailscale / ZeroTier / 皎月连），连接前自动探测最低 RTT 路径。
 

@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
+import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/host_setup_service.dart';
+import '../widgets/builtin_mesh_card.dart';
 import '../widgets/lulu_ui.dart';
 
 /// Setup checklist: what is installed, what is missing, and the fix.
@@ -28,15 +30,18 @@ import '../widgets/lulu_ui.dart';
 /// (or the LULU-Host-Setup installer, which does the same steps) —
 /// the checklist shows the exact command to run it on the remote PC.
 class SetupChecklistScreen extends StatefulWidget {
-  const SetupChecklistScreen(
-      {super.key,
-      this.embedded = false,
-      this.showTitle = true,
-      this.preferences});
+  const SetupChecklistScreen({
+    super.key,
+    this.embedded = false,
+    this.showTitle = true,
+    this.preferences,
+    this.onAddMeshPeer,
+  });
 
   final bool embedded;
   final bool showTitle;
   final Widget? preferences;
+  final Future<void> Function(BuiltInMeshPeer peer)? onAddMeshPeer;
 
   @override
   State<SetupChecklistScreen> createState() => _SetupChecklistScreenState();
@@ -104,33 +109,14 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
     }
   }
 
-  Future<void> _openAndroidStore(SetupCheck check) async {
+  Future<void> _openAndroidDownload(SetupCheck check) async {
     setState(() => _installResult = null);
     try {
       await _service.openFix(check);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _installResult = '无法打开 Play 商店。请确认手机装有 Play 商店，或在浏览器访问 '
-          'play.google.com 搜索 ${check.title}。');
+      setState(() => _installResult = '无法打开浏览器，请直接访问 ${check.fixUrl}，或直接使用上方的内置组网功能。');
     }
-  }
-
-  Future<void> _chooseAndroidComponent(List<SetupCheck> options) async {
-    setState(() => _installResult = null);
-    final selected = await showDialog<SetupCheck>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('选择要打开的 Play 商店页面'),
-        children: [
-          for (final check in options)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, check),
-              child: Text(check.title),
-            ),
-        ],
-      ),
-    );
-    if (mounted && selected != null) await _openAndroidStore(selected);
   }
 
   static const _hostCommand = 'powershell -ExecutionPolicy Bypass -File '
@@ -165,6 +151,15 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                     '任何人都可以用源码编译去掉激活检查的版本。'),
               ),
             ),
+            if (android) ...[
+              const SizedBox(height: 16),
+              BuiltInMeshCard(
+                onAddPeer: widget.onAddMeshPeer,
+                onStatusChanged: (_) => unawaited(_run()),
+              ),
+              const SizedBox(height: 16),
+            ] else
+              const SizedBox(height: 16),
             Card(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -202,7 +197,7 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                     const Divider(),
                     _checkRow(check, theme, android),
                   ],
-                  if (missing.isNotEmpty) ...[
+                  if (missing.isNotEmpty && !android) ...[
                     const Divider(),
                     Padding(
                         padding: const EdgeInsets.all(16),
@@ -212,9 +207,7 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                               FilledButton.icon(
                                 onPressed: _checking || _installing
                                     ? null
-                                    : android
-                                        ? () => _chooseAndroidComponent(missing)
-                                        : _installMissing,
+                                    : _installMissing,
                                 icon: _installing
                                     ? const SizedBox.square(
                                         dimension: 14,
@@ -224,15 +217,11 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                                         size: 17),
                                 label: Text(_installing
                                     ? '正在安装…'
-                                    : android
-                                        ? '打开商店安装组件'
-                                        : '一键安装缺失组件'),
+                                    : '一键安装缺失组件'),
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                  android
-                                      ? '打开 Play 商店后，在商店中确认安装。'
-                                      : '每个组件安装前，Windows 会弹出管理员确认。',
+                                  '每个组件安装前，Windows 会弹出管理员确认。',
                                   style: TextStyle(
                                       color: theme.muted, fontSize: 12)),
                             ])),
@@ -288,14 +277,13 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
   Widget _checkRow(SetupCheck check, LuluTheme theme, bool android) {
     final (label, icon, color) = switch (check.ok) {
       true => (
-          android ? '可打开' : '正常',
+          '已就绪',
           Icons.check_circle_outline,
           theme.success
         ),
-      false when android => ('需安装或启用', Icons.error_outline, theme.warning),
       false => (
-          check.optional ? '未安装' : '需安装',
-          Icons.error_outline,
+          check.optional ? '可选' : '需处理',
+          check.optional ? Icons.info_outline : Icons.error_outline,
           check.optional ? theme.muted : theme.warning
         ),
       null => ('待确认', Icons.info_outline, theme.muted),
@@ -319,12 +307,12 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                   ? null
                   : () async {
                       if (android) {
-                        await _openAndroidStore(check);
+                        await _openAndroidDownload(check);
                       } else {
                         await _service.openFix(check);
                       }
                     },
-              child: const Text('去下载'),
+              child: Text(android ? '浏览器下载（可选）' : '去下载'),
             ),
         ])),
         const SizedBox(width: 8),

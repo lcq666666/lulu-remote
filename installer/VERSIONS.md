@@ -14,6 +14,7 @@
 | `moonlight-common-c`（Android 内置串流内核） | commit `ff760406` | — | GPL-3.0 | https://github.com/moonlight-stream/moonlight-common-c | CI 通过 CMake 从官方源码静态编入 Android 单 APK 的 `liblulu_stream.so`（含 `enet` / `nanors` 子模块） |
 | `mbedTLS`（Android 内置加密库） | **3.6.2** | 2024-10 | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.2 | CI 下载官方预生成源码包并静态编入 `liblulu_stream.so` |
 | `libopus`（Android 内置编解码器） | **v1.5.2** | 2024-04 | BSD-3-Clause | https://github.com/xiph/opus/releases/tag/v1.5.2 | CI 从官方源码静态编入 `liblulu_stream.so`（同时用于串流音频解码与麦克风直连上行编码） |
+| `tailscale/tailscale-android`（`libtailscale` Android 内置组网内核） | commit `fefc322c` | 2026-12 | BSD-3-Clause | https://github.com/tailscale/tailscale-android | CI 通过 `gomobile bind` 编译为 `libtailscale.aar` 并打入 Android 单 APK，支持免应用商店直连 Tailscale / Headscale |
 | Tailscale（Windows 组网） | **1.104.7** | 2026-11-12 | BSD-3-Clause（开源客户端/守护进程）；官方 Windows 图形客户端是独立产品 | https://tailscale.com/download/windows；源码 https://github.com/tailscale/tailscale | **不随包分发，安装时从官网下载**：`https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi`，下载完校验 SHA-256 再装 |
 | Tailscale Android（手机组网） | 最新稳定版（`com.tailscale.ipn`） | — | BSD-3-Clause（客户端） | https://tailscale.com/download/android | 不进 APK；需要跨网组网时由用户在商店或官网安装 |
 | ZeroTier / 皎月连（备选组网） | 不钉版本，备选 | — | ZeroTier 客户端 BSL-1.1；皎月连为专有软件 | https://www.zerotier.com/download/ | 备选，不进安装包；需要时用户手动安装 |

@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package com.lulu.remote
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.net.VpnService
+import com.lulu.remote.mesh.LuluMeshManager
 import com.lulu.remote.stream.MoonlightBridge
 import com.lulu.remote.stream.StreamActivity
 import io.flutter.embedding.android.FlutterActivity
@@ -13,22 +16,108 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_BUILTIN_STREAM = 47991
+        private const val REQ_VPN_PREPARE = 47992
     }
 
     private val channel = "lulu.remote/launch"
+    private val meshChannel = "lulu.remote/mesh"
     private var pendingStreamResult: MethodChannel.Result? = null
+    private var pendingVpnConnect: PendingVpnConnect? = null
+
+    private data class PendingVpnConnect(
+        val controlUrl: String,
+        val authKey: String,
+        val hostname: String,
+        val result: MethodChannel.Result,
+    )
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lulu.remote/activation")
             .setMethodCallHandler { call, result ->
                 if (call.method == "readAndroidId") {
-                    result.success(android.provider.Settings.Secure.getString(
-                        contentResolver, android.provider.Settings.Secure.ANDROID_ID))
+                    result.success(
+                        android.provider.Settings.Secure.getString(
+                            contentResolver,
+                            android.provider.Settings.Secure.ANDROID_ID,
+                        ),
+                    )
                 } else {
                     result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, meshChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "status" -> {
+                        LuluMeshManager.fetchStatusAsync(this) { map ->
+                            runOnUiThread { result.success(map) }
+                        }
+                    }
+                    "connect" -> {
+                        val controlUrl = call.argument<String>("controlUrl") ?: ""
+                        val authKey = call.argument<String>("authKey") ?: ""
+                        val hostname = call.argument<String>("hostname") ?: ""
+                        if (!LuluMeshManager.isAvailable()) {
+                            result.success(
+                                mapOf(
+                                    "available" to false,
+                                    "backendState" to "Unavailable",
+                                    "vpnActive" to false,
+                                    "error" to "当前安装包未内置 Tailscale 组网内核。",
+                                ),
+                            )
+                            return@setMethodCallHandler
+                        }
+                        val prepareIntent = try {
+                            VpnService.prepare(this)
+                        } catch (t: Throwable) {
+                            result.success(
+                                mapOf(
+                                    "available" to true,
+                                    "backendState" to "Stopped",
+                                    "vpnActive" to false,
+                                    "error" to (t.message ?: "无法申请系统 VPN 权限。"),
+                                ),
+                            )
+                            return@setMethodCallHandler
+                        }
+                        if (prepareIntent != null) {
+                            if (pendingVpnConnect != null) {
+                                result.success(
+                                    mapOf(
+                                        "available" to true,
+                                        "backendState" to "Stopped",
+                                        "vpnActive" to false,
+                                        "error" to "正在等待系统 VPN 授权确认。",
+                                    ),
+                                )
+                                return@setMethodCallHandler
+                            }
+                            pendingVpnConnect = PendingVpnConnect(controlUrl, authKey, hostname, result)
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(prepareIntent, REQ_VPN_PREPARE)
+                        } else {
+                            LuluMeshManager.connectAsync(this, controlUrl, authKey, hostname) { map ->
+                                runOnUiThread { result.success(map) }
+                            }
+                        }
+                    }
+                    "disconnect" -> {
+                        LuluMeshManager.disconnectAsync(this) { map ->
+                            runOnUiThread { result.success(map) }
+                        }
+                    }
+                    "logout" -> {
+                        LuluMeshManager.logoutAsync(this) { map ->
+                            runOnUiThread { result.success(map) }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -76,14 +165,21 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(intent, REQ_BUILTIN_STREAM)
                     }
                     "isMoonlightInstalled" -> {
-                        result.success(packageManager.getLaunchIntentForPackage("com.limelight") != null)
+                        result.success(isBuiltInStreamReady())
                     }
-                    "androidConnectionApps" -> result.success(mapOf(
-                        "moonlight" to (packageManager.getLaunchIntentForPackage("com.limelight") != null),
-                        "tailscale" to (packageManager.getLaunchIntentForPackage("com.tailscale.ipn") != null)
-                    ))
+                    "androidConnectionApps" -> result.success(
+                        mapOf(
+                            "builtinStream" to isBuiltInStreamReady(),
+                            "builtinMesh" to LuluMeshManager.isAvailable(),
+                            "builtinMeshConnected" to LuluMeshManager.isConnectedCached(),
+                            "builtinMeshIp" to LuluMeshManager.selfIpCached(),
+                            "tailscale" to (packageManager.getLaunchIntentForPackage("com.tailscale.ipn") != null),
+                            "zerotier" to (packageManager.getLaunchIntentForPackage("com.zerotier.one") != null),
+                            "natpierce" to (packageManager.getLaunchIntentForPackage("com.natpierce.natpierce") != null),
+                        ),
+                    )
                     "openMoonlight" -> result.success(
-                        openMoonlight(packageManager.getLaunchIntentForPackage("com.limelight"))
+                        openMoonlight(packageManager.getLaunchIntentForPackage("com.limelight")),
                     )
                     "launchShortcut" -> {
                         val uuid = call.argument<String>("uuid") ?: ""
@@ -96,8 +192,40 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun isBuiltInStreamReady(): Boolean = try {
+        MoonlightBridge.nativeGetLaunchUrlQueryParameters().isNotEmpty()
+    } catch (_: Throwable) {
+        false
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_VPN_PREPARE) {
+            val pending = pendingVpnConnect
+            pendingVpnConnect = null
+            if (pending != null) {
+                if (resultCode == Activity.RESULT_OK) {
+                    LuluMeshManager.connectAsync(
+                        this,
+                        pending.controlUrl,
+                        pending.authKey,
+                        pending.hostname,
+                    ) { map ->
+                        runOnUiThread { pending.result.success(map) }
+                    }
+                } else {
+                    pending.result.success(
+                        mapOf(
+                            "available" to true,
+                            "backendState" to "Stopped",
+                            "vpnActive" to false,
+                            "error" to "已取消系统 VPN 授权。跨网连接需同意建立 VPN 隧道；同局域网无需开启。",
+                        ),
+                    )
+                }
+            }
+            return
+        }
         if (requestCode == REQ_BUILTIN_STREAM) {
             val callback = pendingStreamResult
             pendingStreamResult = null
@@ -114,8 +242,8 @@ class MainActivity : FlutterActivity() {
                         "previewSaved" to previewSaved,
                         "reconnectPresetId" to reconnectPresetId,
                         "reconnectCodec" to reconnectCodec,
-                        "lockHostOnExit" to lockHostOnExit
-                    )
+                        "lockHostOnExit" to lockHostOnExit,
+                    ),
                 )
             }
             return
@@ -124,8 +252,6 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun launchShortcut(uuid: String, appName: String, appId: Int?): Boolean {
-        // Moonlight Android v12.2's exported ShortcutTrampoline resolves the
-        // host from Moonlight's own database and reads AppId as a String.
         val intent = Intent().apply {
             component = ComponentName("com.limelight", "com.limelight.ShortcutTrampoline")
             putExtra("UUID", uuid)

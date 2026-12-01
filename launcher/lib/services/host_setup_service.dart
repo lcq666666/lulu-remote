@@ -63,30 +63,71 @@ class HostSetupService {
       apps = await _androidChannel
           .invokeMapMethod<String, Object?>('androidConnectionApps');
     } on PlatformException {
-      // An unavailable query is not evidence an app is missing.
+      // An unavailable query is not evidence a component is missing.
     } on MissingPluginException {
       // A development runner may not have the Android handler.
     }
-    SetupCheck app(String key, String title, String packageName, String ready) {
-      final value = apps?[key];
-      final available = value is bool ? value : null;
-      return SetupCheck(
-        title: title,
-        ok: available,
-        detail: switch (available) {
-          true => ready,
-          false => '未找到可打开的应用，请安装或启用后重新检测。',
-          null => '暂时无法检测，可在系统设置里确认。',
-        },
-        fixUrl: Uri.parse('market://details?id=$packageName'),
-      );
-    }
+
+    final builtinStream = apps?['builtinStream'] is bool
+        ? apps!['builtinStream'] as bool
+        : null;
+    final builtinMesh =
+        apps?['builtinMesh'] is bool ? apps!['builtinMesh'] as bool : null;
+    final meshConnected =
+        apps?['builtinMeshConnected'] == true;
+    final meshIp = (apps?['builtinMeshIp'] as String? ?? '').trim();
+    final externalTailscale =
+        apps?['tailscale'] is bool ? apps!['tailscale'] as bool : null;
+    final externalZeroTier =
+        apps?['zerotier'] is bool ? apps!['zerotier'] as bool : null;
+    final externalNatPierce =
+        apps?['natpierce'] is bool ? apps!['natpierce'] as bool : null;
+
+    final externalInstalled = <String>[
+      if (externalTailscale == true) 'Tailscale',
+      if (externalZeroTier == true) 'ZeroTier',
+      if (externalNatPierce == true) '皎月连',
+    ];
+    final anyExternalKnown = externalTailscale != null ||
+        externalZeroTier != null ||
+        externalNatPierce != null;
 
     return [
-      app('moonlight', 'Moonlight Android', 'com.limelight',
-          '可以打开 Moonlight；首次连接仍需配对。'),
-      app('tailscale', 'Tailscale', 'com.tailscale.ipn',
-          '可以打开 Tailscale；请在其中确认组网已连接。'),
+      SetupCheck(
+        title: '内置串流引擎（Moonlight 核心）',
+        ok: builtinStream,
+        detail: switch (builtinStream) {
+          true => '已内置 moonlight-common-c 硬件解码与低延迟音频内核，无需额外安装外部 Moonlight。',
+          false => '内置原生引擎加载失败，请重新安装官方单 APK。',
+          null => '暂时无法检测内置串流引擎状态。',
+        },
+        fixUrl: null,
+      ),
+      SetupCheck(
+        title: '内置私有组网（Tailscale / Headscale）',
+        ok: builtinMesh,
+        optional: true,
+        detail: switch (builtinMesh) {
+          true when meshConnected && meshIp.isNotEmpty =>
+            '内置组网已连接（本机地址 $meshIp），可直接跨网连接远程电脑。',
+          true =>
+            '已内置 Tailscale/Headscale 组网内核，无需应用商店。跨网连接请在下方「内置跨网组网」登录或填 AuthKey；同 Wi-Fi 局域网可直接连接。',
+          false => '当前构建未包含内置组网内核；同局域网可直连，跨网可使用下方外置组网应用。',
+          null => '暂时无法检测内置组网内核，同局域网仍可直接连接。',
+        },
+        fixUrl: null,
+      ),
+      SetupCheck(
+        title: '外置组网应用（可选：Tailscale / ZeroTier / 皎月连）',
+        ok: !anyExternalKnown ? null : externalInstalled.isNotEmpty,
+        optional: true,
+        detail: !anyExternalKnown
+            ? '仅在不使用内置组网、且需要通过第三方 App 跨网时才需安装。'
+            : externalInstalled.isNotEmpty
+                ? '已检测到 ${externalInstalled.join('、')}；也可直接使用上方的 LULU 内置组网。'
+                : '未安装第三方组网 App（不影响使用：局域网直连或使用上方 LULU 内置组网均可跨网）。',
+        fixUrl: Uri.parse('https://pkgs.tailscale.com/stable/'),
+      ),
     ];
   }
 

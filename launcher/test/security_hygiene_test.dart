@@ -163,6 +163,15 @@ void main() {
         isTrue,
         reason: 'StreamForegroundService must remain android:exported="false"',
       );
+      expect(
+        RegExp(
+          r'<service[^>]*android:name="\.mesh\.LuluMeshVpnService"[^>]*android:exported="false"[^>]*android:permission="android\.permission\.BIND_VPN_SERVICE"',
+          dotAll: true,
+        ).hasMatch(xml),
+        isTrue,
+        reason:
+            'LuluMeshVpnService must remain non-exported and protected by BIND_VPN_SERVICE',
+      );
     });
 
     test('pubspec.yaml version conforms to CI installer and release schema',

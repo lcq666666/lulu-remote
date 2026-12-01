@@ -17,6 +17,7 @@ android/local.properties
 android/app/debug/
 android/app/profile/
 android/app/release/
+android/app/libs/*.aar
 **/generated/
 *.keystore
 *.jks

@@ -24,6 +24,7 @@
 | `moonlight-common-c`（含 `enet` / `nanors` 子模块） | GPL-3.0 | `ff760406382ab819c1d371e954ac6a3de4f9984a` | https://github.com/moonlight-stream/moonlight-common-c | RTSP / ENet / RTP 串流协议、视频帧重组与键鼠手柄输入封包 |
 | `mbedTLS` | Apache-2.0 OR GPL-2.0-or-later | `3.6.2`（官方预生成发布 tarball） | https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.2 | `moonlight-common-c` 底层 AES-GCM / TLS 加密后端 |
 | `libopus` | BSD-3-Clause | `v1.5.2` | https://github.com/xiph/opus/releases/tag/v1.5.2 | 串流音频解码 + M5.2 麦克风直连 48 kHz 语音上行编码 |
+| `tailscale/tailscale-android`（`libtailscale`） | BSD-3-Clause | `fefc322cbc26d728dfa0b909115267b2721c5889` | https://github.com/tailscale/tailscale-android | Android 单 APK 内置 Tailscale / Headscale 私有组网内核（经 `gomobile bind` 编译为 `libtailscale.aar`，配合 `VpnService` 按应用分流） |
 
 ## 3. 字体与构建期工具
 

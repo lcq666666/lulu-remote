@@ -4,13 +4,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
 import '../models/device.dart';
 import '../models/quality_preset.dart';
 import '../models/remote_shortcut.dart';
 import '../services/adaptive_resolution_planner.dart';
+import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/device_store.dart';
 import '../services/endpoint_selector.dart';
@@ -54,7 +54,7 @@ typedef _HostCheck = ({
   String? hostUuid,
 });
 
-enum _AndroidConnectAction { open, shortcut, settings, store, pairingTest }
+enum _AndroidConnectAction { builtIn, pair, settings, copy }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen(
@@ -601,57 +601,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _connectAndroid(Device device, {required bool shortcut}) async {
-    if (_busy) return;
-    setState(() => _connectingId = device.id);
-    try {
-      if (!shortcut) {
-        await Clipboard.setData(
-            ClipboardData(text: WindowsMoonlight.endpoint(device)));
-        if (!mounted) return;
-        final opened = await _launcher.openAndroid();
-        _snack(opened
-            ? '已复制电脑地址。在 Moonlight 中添加或选择这台电脑。'
-            : '已复制电脑地址。请安装 Moonlight 后再连接。');
-        return;
-      }
-      final check = await _checkConnection(device);
-      if (!mounted) return;
-      final hostUuid = check.hostUuid;
-      if (hostUuid == null) {
-        _snack('无法识别这台电脑。请用「复制地址并打开 Moonlight」选择电脑。');
-        return;
-      }
-      if (device.hostUuid != null &&
-          device.hostUuid!.toLowerCase() != hostUuid.toLowerCase()) {
-        _snack('远程电脑的身份已变化。请在 Moonlight 中重新添加并配对。');
-        return;
-      }
-      final opened = await _launcher.launchAndroidShortcut(device, hostUuid);
-      if (!mounted) return;
-      if (opened) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(
-            content: const Text('已请求打开 Moonlight，请在 Moonlight 中确认是否开始串流。'),
-            duration: const Duration(seconds: 12),
-            action: SnackBarAction(
-              label: '连接失败帮助',
-              onPressed: () => _showAndroidHelp(device),
-            ),
-          ));
-      } else {
-        _snack('无法打开快捷连接。请用「复制地址并打开 Moonlight」连接。');
-      }
-    } on MoonlightLaunchException catch (e) {
-      _snack(e.message);
-    } on PlatformException {
-      _snack('打开 Moonlight 失败，请检查 Moonlight 是否已安装。');
-    } finally {
-      if (mounted) setState(() => _connectingId = null);
-    }
-  }
-
   Future<void> _showAndroidHelp(Device device) async {
     if (!mounted || _busy) return;
     final action = await showModalBottomSheet<_AndroidConnectAction>(
@@ -668,36 +617,34 @@ class _HomeScreenState extends State<HomeScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('通过 Moonlight 连接',
+                const Text('连接帮助（单 APK 内置引擎）',
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Text(WindowsMoonlight.endpoint(device),
                     style: LuluTheme.mono.copyWith(color: theme.muted)),
                 const SizedBox(height: 8),
-                Text('首次连接时，在 Moonlight 点「+」、粘贴地址并完成 PIN 配对。确认两台设备在同一局域网或组网内。',
-                    style: TextStyle(color: theme.muted, fontSize: 13)),
+                Text(
+                  '本应用已内置 Moonlight 串流内核与 Tailscale/Headscale 组网，无需外部 Moonlight。同 Wi-Fi 局域网可直接连接；跨网请先在「连接设置 → 内置跨网组网」登录上线。',
+                  style: TextStyle(color: theme.muted, fontSize: 13),
+                ),
                 const SizedBox(height: 16),
                 FilledButton(
                     onPressed: () =>
-                        Navigator.pop(context, _AndroidConnectAction.open),
-                    child: const Text('复制地址并打开 Moonlight')),
+                        Navigator.pop(context, _AndroidConnectAction.builtIn),
+                    child: const Text('使用内置引擎连接')),
                 OutlinedButton(
                     onPressed: () =>
-                        Navigator.pop(context, _AndroidConnectAction.shortcut),
-                    child: const Text('已在 Moonlight 配对，尝试直连')),
-                TextButton(
+                        Navigator.pop(context, _AndroidConnectAction.pair),
+                    child: const Text('重新配对（4 位 PIN）')),
+                OutlinedButton(
                     onPressed: () =>
                         Navigator.pop(context, _AndroidConnectAction.settings),
-                    child: const Text('前往连接设置检测')),
+                    child: const Text('打开内置跨网组网 / 连接设置')),
                 TextButton(
                     onPressed: () =>
-                        Navigator.pop(context, _AndroidConnectAction.store),
-                    child: const Text('Moonlight 商店页')),
-                TextButton(
-                    onPressed: () => Navigator.pop(
-                        context, _AndroidConnectAction.pairingTest),
-                    child: const Text('测试强哥远程配对伴侣')),
+                        Navigator.pop(context, _AndroidConnectAction.copy),
+                    child: const Text('复制电脑地址')),
               ],
             ),
           ),
@@ -706,33 +653,46 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (!mounted) return;
     switch (action) {
-      case _AndroidConnectAction.open:
-        await _connectAndroid(device, shortcut: false);
-      case _AndroidConnectAction.shortcut:
-        await _connectAndroid(device, shortcut: true);
+      case _AndroidConnectAction.builtIn:
+        await _connect(device);
+      case _AndroidConnectAction.pair:
+        await _openPairing(device);
       case _AndroidConnectAction.settings:
         _selectTab(_HomeTab.settings);
-      case _AndroidConnectAction.store:
-        await _openMoonlightStore();
-      case _AndroidConnectAction.pairingTest:
-        await _openPairing(device);
+      case _AndroidConnectAction.copy:
+        await Clipboard.setData(
+            ClipboardData(text: WindowsMoonlight.endpoint(device)));
+        if (mounted) showLuluSnack(context, '已复制电脑地址。', success: true);
       case null:
         break;
     }
   }
 
-  Future<void> _openMoonlightStore() async {
-    try {
-      final opened = await launchUrl(
-        Uri.parse(
-            'https://play.google.com/store/apps/details?id=com.limelight'),
-        mode: LaunchMode.externalApplication,
-      );
-      if (opened) return;
-    } catch (_) {
-      // Keep the manual opening instructions available.
+  Future<void> _addMeshPeer(BuiltInMeshPeer peer) async {
+    if (_saving) return;
+    final alreadyExists = _devices.any(
+      (d) =>
+          d.meshAddress == peer.ip || d.alternateAddresses.contains(peer.ip),
+    );
+    if (alreadyExists) {
+      _snack('设备 ${peer.displayName}（${peer.ip}）已在列表中。');
+      _selectTab(_HomeTab.connect);
+      return;
     }
-    _snack('无法打开商店，请从手机应用列表打开 Moonlight。');
+    final newDevice = Device(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: peer.displayName,
+      meshAddress: peer.ip,
+      network: NetworkKind.tailscale,
+    );
+    await _saveDeviceChange(() => _deviceStore.save([..._devices, newDevice]));
+    if (!mounted) return;
+    showLuluSnack(
+      context,
+      '已添加 ${peer.displayName}（${peer.ip}），点击卡片即可配对连接。',
+      success: true,
+    );
+    _selectTab(_HomeTab.connect);
   }
 
   Future<void> _openPairing(Device device) async {
@@ -930,6 +890,7 @@ class _HomeScreenState extends State<HomeScreen> {
             embedded: true,
             showTitle: wide,
             preferences: _preferences(windows),
+            onAddMeshPeer: Platform.isAndroid ? _addMeshPeer : null,
           ),
       };
       return Scaffold(

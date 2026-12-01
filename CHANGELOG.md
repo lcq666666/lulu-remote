@@ -2,6 +2,9 @@
 
 日期按北京时间记录。`v0.1.0` 使用 Git 标签日期，其余使用 GitHub Release 发布日期。
 
+- **v0.4.0-rc.2（2026-12-01）** — **Android 真·零外部依赖单 APK（内嵌 Tailscale / Headscale 组网内核）**：
+  - 修复真机实测发现的「连接设置」v0.3 遗留检测误报，改为直接检测内置 Moonlight 串流引擎与内置组网内核，彻底移除 Google Play 商店强依赖；
+  - CI 内直接将 BSD-3-Clause 开源 `tailscale/tailscale-android`（`libtailscale`）通过 `gomobile bind` 编译打入唯一 APK，新增按应用分流 `LuluMeshVpnService`（仅接管强哥远程自身跨网连接，不影响手机其他软件）、Android Keystore AES-256-GCM 加密状态存储、`BuiltInMeshCard`（支持 Tailscale 浏览器登录、课题组 AuthKey 一键免登录入网、自建 Headscale 服务器地址及同组网电脑一键导入）。
 - **v0.4.0-rc.1（2026-12-01）** — 架构与全场景体验大升级（GPL-3.0-only）：
   - **Android 真·单 APK 内置串流引擎**：内置 `moonlight-common-c` + `mbedTLS 3.6.2` + `libopus 1.5.2` + `MediaCodec` 零拷贝硬解 + `AudioTrack` 低延迟音频，移除外部 Moonlight 与独立配对伴侣依赖；系统性修复 CrossDesk 13 项移动端输入/滚轮/蓝牙键盘/触控/悬浮球缺陷。
   - **Windows / Android 统一同进程配对 + 视觉重构**：移除独立 `lulu_pairing_worker.exe`；16:9 视觉设备卡片、分组筛选芯片、可选本地预览缩略图、浅蓝灰通透与平衡深色主题。
