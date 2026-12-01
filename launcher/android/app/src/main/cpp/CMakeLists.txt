@@ -19,7 +19,6 @@ set(GEN_FILES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     mbedtls
     URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 # 2. libopus (low-latency audio decoder)
