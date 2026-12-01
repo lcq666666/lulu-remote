@@ -348,9 +348,40 @@ class _BuiltInMeshCardState extends State<BuiltInMeshCard>
                 ],
                 if (_message != null) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    _message!,
-                    style: TextStyle(fontSize: 12, color: theme.warning),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: theme.controlSurface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: theme.warning.withOpacity(0.45)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SelectableText(
+                          _message!,
+                          style: TextStyle(fontSize: 12, color: theme.warning),
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            minimumSize: const Size(0, 28),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                                ClipboardData(text: _message!));
+                            if (context.mounted) {
+                              showLuluSnack(context, '已复制诊断信息。', success: true);
+                            }
+                          },
+                          icon: const Icon(Icons.copy_outlined, size: 14),
+                          label: const Text('复制诊断信息',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 const SizedBox(height: 12),

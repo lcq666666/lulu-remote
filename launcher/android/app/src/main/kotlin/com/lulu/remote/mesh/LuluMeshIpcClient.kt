@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.lulu.remote.mesh
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -61,6 +65,9 @@ object LuluMeshIpcClient {
     @Volatile
     private var cachedSelfIp = ""
 
+    @Volatile
+    private var appContextRef: Context? = null
+
     private val replyMessenger = Messenger(
         object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(msg: Message) {
@@ -85,14 +92,14 @@ object LuluMeshIpcClient {
             bindingInProgress = false
             serviceMessenger = null
             cachedConnected = false
-            failAllPending("内置组网后台进程已断开，请重试。")
+            failAllPending(buildDisconnectDiagnostic("内置组网后台进程已断开"))
         }
 
         override fun onBindingDied(name: ComponentName?) {
             bindingInProgress = false
             serviceMessenger = null
             cachedConnected = false
-            failAllPending("内置组网后台进程意外退出，请重试。")
+            failAllPending(buildDisconnectDiagnostic("内置组网后台进程意外退出"))
         }
     }
 
@@ -180,6 +187,13 @@ object LuluMeshIpcClient {
         data: Bundle,
         callback: (Map<String, Any?>) -> Unit,
     ) {
+        appContextRef = context.applicationContext
+        if (what == MSG_CONNECT) {
+            try {
+                File(context.applicationContext.filesDir, "mesh_last_crash.txt").delete()
+            } catch (_: Throwable) {
+            }
+        }
         if (!isPackaged()) {
             callback(
                 LuluMeshStatusParser.MeshSnapshot(
@@ -280,6 +294,47 @@ object LuluMeshIpcClient {
     private fun updateCache(snapshot: LuluMeshStatusParser.MeshSnapshot) {
         cachedSelfIp = snapshot.selfIp
         cachedConnected = snapshot.backendState == "Running" && snapshot.selfIp.isNotEmpty()
+    }
+
+    private fun buildDisconnectDiagnostic(prefix: String): String {
+        val ctx = appContextRef ?: return "$prefix，请重试。"
+        val details = mutableListOf<String>()
+        try {
+            val crashFile = File(ctx.filesDir, "mesh_last_crash.txt")
+            if (crashFile.exists()) {
+                val text = crashFile.readText(Charsets.UTF_8).trim()
+                if (text.isNotEmpty()) {
+                    details.add("Java异常: ${text.lines().take(3).joinToString(" | ").take(260)}")
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val am = ctx.getSystemService(ActivityManager::class.java)
+                val reasons = am?.getHistoricalProcessExitReasons(ctx.packageName, 0, 8)
+                val meshExit = reasons?.firstOrNull { it.processName.endsWith(":mesh") }
+                if (meshExit != null) {
+                    val reasonName = when (meshExit.reason) {
+                        ApplicationExitInfo.REASON_CRASH -> "CRASH"
+                        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+                        ApplicationExitInfo.REASON_ANR -> "ANR"
+                        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                        else -> "CODE_${meshExit.reason}"
+                    }
+                    val desc = (meshExit.description ?: "").trim().take(200)
+                    details.add("系统退出: $reasonName(status=${meshExit.status})${if (desc.isNotEmpty()) " $desc" else ""}")
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return if (details.isEmpty()) {
+            "$prefix，请重试。"
+        } else {
+            "$prefix（${details.joinToString("；")}）"
+        }
     }
 
     private fun failAllPending(error: String) {

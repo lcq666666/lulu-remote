@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.IpPrefix
 import android.net.Network
 import android.net.VpnService
@@ -22,6 +23,9 @@ import com.lulu.remote.MainActivity
 import libtailscale.Libtailscale
 import libtailscale.ParcelFileDescriptor
 import libtailscale.VPNServiceBuilder
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.net.InetAddress
 import java.util.UUID
 
@@ -106,8 +110,24 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         LuluMeshManager.setUnderlyingNetworkListener { network ->
             applyUnderlyingNetwork(network)
+        }
+    }
+
+    private fun installCrashRecorder() {
+        val crashFile = File(applicationContext.filesDir, "mesh_last_crash.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val text = "thread=${thread.name}: ${sw.toString().take(1800)}"
+                crashFile.writeText(text, Charsets.UTF_8)
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, throwable)
         }
     }
 
@@ -229,6 +249,7 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val actionIcon = Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel)
         val notification = builder
             .setContentTitle("强哥远程 · 内置组网运行中")
             .setContentText("仅接管强哥远程自身的跨网加密连接")
@@ -237,21 +258,29 @@ class LuluMeshVpnService : VpnService(), libtailscale.IPNService {
             .setContentIntent(openPending)
             .addAction(
                 Notification.Action.Builder(
-                    null,
+                    actionIcon,
                     "断开组网",
                     stopPending,
                 ).build(),
             )
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (_: Throwable) {
+                // Keep VPN process alive even if OEM ROM rejects foreground type.
+            }
         }
     }
 }

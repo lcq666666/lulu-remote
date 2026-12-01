@@ -238,10 +238,11 @@ jobs:
       - name: Generate missing Android runner files
         working-directory: launcher
         run: flutter create --platforms=android --org=com.lulu --project-name=remote --no-pub .
-      - name: Ensure Android NDK and CMake for built-in Moonlight engine
+      - name: Ensure Android NDK and CMake for built-in Moonlight & Tailscale engines
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "cmake;3.22.1" || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "ndk;23.1.7779620" "cmake;3.22.1" || true
           test -d "$ANDROID_HOME/ndk/27.0.12077973"
+          test -d "$ANDROID_HOME/ndk/23.1.7779620"
           test -d "$ANDROID_HOME/cmake/3.22.1"
       - name: Cache Tailscale Go toolchain & module cache
         uses: actions/cache@v4
@@ -250,7 +251,7 @@ jobs:
             ~/.cache/tailscale-go
             ~/.cache/tailscale-go.extracted
             ~/go/pkg/mod
-          key: tailscale-android-fefc322cbc26d728dfa0b909115267b2721c5889
+          key: tailscale-android-fefc322cbc26d728dfa0b909115267b2721c5889-ndk23
       - name: Build embedded Tailscale library (libtailscale.aar)
         env:
           TS_ANDROID_COMMIT: fefc322cbc26d728dfa0b909115267b2721c5889
@@ -261,17 +262,31 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/tailscale/tailscale-android.git "$ts_dir"
           cd "$ts_dir"
           git checkout "$TS_ANDROID_COMMIT"
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          # Match official tailscale-android Makefile: NDK 23 + androidapi 26 + version-ldflags + llvm-objcopy --strip-debug
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.1.7779620"
           export NDK_ROOT="$ANDROID_NDK_HOME"
           export GOBIN="$RUNNER_TEMP/ts-gobin"
           mkdir -p "$GOBIN" "$GITHUB_WORKSPACE/launcher/android/app/libs"
           export PATH="$PWD/tool:$GOBIN:$PATH"
+          ./tool/go run tailscale.com/cmd/mkversion > tailscale.version
+          cat tailscale.version
           ./tool/go install golang.org/x/mobile/cmd/gobind
           ./tool/go install golang.org/x/mobile/cmd/gomobile
-          "$GOBIN/gomobile" bind -target android/arm64,android/arm -androidapi 24 \
+          unstripped="$RUNNER_TEMP/libtailscale_unstripped.aar"
+          "$GOBIN/gomobile" bind -target android/arm64,android/arm -androidapi 26 \
             -tags "$(./build-tags.sh) ts_omit_cachenetmap" \
-            -ldflags "-s -w -linkmode=external -extldflags=-Wl,-z,max-page-size=16384" \
-            -o "$GITHUB_WORKSPACE/launcher/android/app/libs/libtailscale.aar" ./libtailscale
+            -ldflags "-linkmode=external -extldflags=-Wl,-z,max-page-size=16384 $(./version-ldflags.sh)" \
+            -o "$unstripped" ./libtailscale
+          strip_tool="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy"
+          stage="$RUNNER_TEMP/ts-aar-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          unzip -q "$unstripped" -d "$stage"
+          for so in "$stage"/jni/*/libgojni.so; do
+            "$strip_tool" --strip-debug "$so" "$so.stripped"
+            mv "$so.stripped" "$so"
+          done
+          (cd "$stage" && zip -q -r "$GITHUB_WORKSPACE/launcher/android/app/libs/libtailscale.aar" .)
           ls -lh "$GITHUB_WORKSPACE/launcher/android/app/libs/libtailscale.aar"
       - name: Run Android native input & viewport unit tests
         working-directory: launcher

@@ -25,8 +25,8 @@ android {
 
     defaultConfig {
         applicationId "com.lulu.remote"
-        // Built-in Moonlight MediaCodec/AudioTrack/PointerIcon engine requires Android 7.0+.
-        minSdk 24
+        // Built-in Moonlight + Tailscale engines require Android 8.0+ (API 26).
+        minSdk 26
         targetSdk 34
         versionCode versionLine.group(2).toInteger()
         versionName versionLine.group(1)
