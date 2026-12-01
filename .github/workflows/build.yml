@@ -165,15 +165,11 @@ jobs:
             $activation = @('--dart-define=LULU_ACTIVATION_REQUIRED=true', "--dart-define=LULU_ACTIVATION_PUBLIC_KEY=$env:PUBLIC_KEY", "--dart-define=LULU_ACTIVATION_SERVER=$env:ACTIVATION_SERVER")
           }
           flutter build windows --release @activation
-      - name: Build and stage the Windows pairing worker
-        shell: pwsh
-        run: ./installer/scripts/build-pairing-worker.ps1
-      - name: Test compiled pairing IPC
+      - name: Test in-process pairing on Windows
         working-directory: launcher
         shell: pwsh
         run: |
-          $env:LULU_PAIRING_TEST_EXE = (Resolve-Path 'build/windows/x64/runner/Release/lulu_pairing_worker.exe').Path
-          flutter test test/pairing_worker_client_test.dart
+          flutter test test/pairing_in_process_test.dart test/pairing_worker_client_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location ../pairing_worker
           dart test test/worker_process_test.dart

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -126,14 +125,16 @@ void main() {
     }
   });
 
-  final exe = Platform.environment['LULU_PAIRING_TEST_EXE'];
-  if (exe != null) {
-    test('Windows worker exchanges a reply over anonymous pipes', () async {
-      final responses = exchangeWithPairingExecutable(
-        exe,
-        jsonEncode({'version': 1, 'operation': 'ping'}),
-      );
-      expect(await responses.single, reply('result'));
-    });
-  }
+  test('default client uses in-process pairing without external worker binary',
+      () async {
+    final client = PairingWorkerClient();
+    await expectLater(
+      client.verifyAccount(
+        device: Device(id: 'bad', name: 'PC', meshAddress: '127.0.0.1', webPort: 1),
+        adminUser: '',
+        adminPassword: '',
+      ),
+      throwsA(isA<PairingFailure>()),
+    );
+  });
 }

@@ -50,7 +50,6 @@ test/                   launcher and pairing IPC tests
 The whole repository is GPL-3.0-only, including this launcher and the pairing
 module in `../pairing_worker/`. See `../README.md` and the root `LICENSE`.
 
-On Windows the pairing engine still runs as `lulu_pairing_worker.exe` next to
-the launcher (a process boundary, not a licence boundary). On Android the same
-Dart package is compiled into the single launcher APK — there is no companion
-APK any more.
+Both Android and Windows compile the `../pairing_worker/` Dart package directly
+into the single launcher binary (in-process pairing, no separate worker EXE or
+companion APK).

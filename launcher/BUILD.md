@@ -96,8 +96,7 @@ flutter test
 
 # 3. Windows
 flutter build windows --release
-..\installer\scripts\build-pairing-worker.ps1
-#    Output: build\windows\x64\runner\Release\lulu_remote.exe and lulu_pairing_worker.exe
+#    Output: build\windows\x64\runner\Release\lulu_remote.exe
 #    Ship it with the whole Release\ folder (flutter_windows.dll, data\).
 
 # 4. Android (debug APK, for the first phone test)
@@ -108,12 +107,10 @@ flutter build apk --debug
 flutter build apk --release
 ```
 
-One Android APK carries both the launcher and the pairing engine. The engine is
-the `../pairing_worker/` Dart package pulled in as a path dependency, so
-`flutter build apk` alone produces a complete package — no second app, no
-Binder channel, no matching-signature requirement. Windows keeps the
-`pairing_worker` executable because the launcher there is not the only entry
-point for pairing.
+Both Android and Windows compile the `../pairing_worker/` Dart package directly
+into the single launcher binary via path dependency, so `flutter build apk` and
+`flutter build windows` produce self-contained packages with no separate pairing
+process or companion APK.
 
 ## First-run checklist on the build machine
 

@@ -66,11 +66,14 @@ if ($TestClientInstaller) {
         $code = Invoke-Setup $client @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
             "/DIR=`"$target`"", "/LOG=`"$log`"")
         if ($code -ne 0) { throw "Client installer returned $code. See $log" }
-        foreach ($relativePath in @('lulu_remote.exe', 'lulu_pairing_worker.exe',
+        foreach ($relativePath in @('lulu_remote.exe',
             'vendor/moonlight/Moonlight.exe', 'vendor/MoonlightSetup-6.2.0.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $target $relativePath) -PathType Leaf)) {
                 throw "Missing $relativePath after client installation. See $log"
             }
+        }
+        if (Test-Path -LiteralPath (Join-Path $target 'lulu_pairing_worker.exe')) {
+            throw "Unexpected standalone lulu_pairing_worker.exe installed. See $log"
         }
         $launcherVersion = (Get-Item -LiteralPath (Join-Path $target 'lulu_remote.exe')).VersionInfo.ProductVersion
         if ($launcherVersion -cne $fullVersion) {
@@ -81,7 +84,7 @@ if ($TestClientInstaller) {
     $uninstaller = @(Get-ChildItem -LiteralPath $target -Filter 'unins*.exe' -File)
     if ($uninstaller.Count -ne 1) { throw "Expected one client uninstaller in $target." }
     $code = Invoke-Setup $uninstaller[0].FullName @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
-    if ($code -ne 0 -or (Test-Path -LiteralPath (Join-Path $target 'lulu_pairing_worker.exe'))) {
-        throw 'Client uninstall did not remove the pairing worker.'
+    if ($code -ne 0 -or (Test-Path -LiteralPath (Join-Path $target 'lulu_remote.exe'))) {
+        throw 'Client uninstall did not remove lulu_remote.exe.'
     }
 }

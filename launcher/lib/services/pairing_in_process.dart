@@ -4,8 +4,9 @@ import 'dart:async';
 
 import 'package:lulu_pairing_worker/pairing_worker.dart';
 
-/// Runs the same pairing engine inside the Android application. Messages
-/// remain in memory and the caller continues to own secure storage writes.
+/// Runs the pairing engine inside the launcher process on Android and Windows.
+/// Messages remain in memory and the caller continues to own secure storage
+/// writes.
 Stream<String> exchangeInProcess(String request) {
   final replies = StreamController<String>();
   var listening = true;

@@ -50,9 +50,8 @@ Name: "chs"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; LULU launcher (Flutter Windows release output).
-Source: "..\..\launcher\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "lulu_pairing_worker.exe"
-Source: "..\..\launcher\build\windows\x64\runner\Release\lulu_pairing_worker.exe"; DestDir: "{app}"; Flags: ignoreversion
+; LULU launcher (Flutter Windows release output, pairing runs in-process).
+Source: "..\..\launcher\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Moonlight Qt installer, bundled (downloaded by fetch-components.ps1).
 ; Kept under {app}\vendor\ so the first-run wizard can re-run it.
 Source: "..\vendor\MoonlightSetup-6.2.0.exe"; DestDir: "{app}\vendor"; Flags: ignoreversion

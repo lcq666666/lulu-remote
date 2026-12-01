@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'pairing_in_process.dart';
 
@@ -185,36 +184,6 @@ class PairingWorkerClient {
         _ => throw const FormatException(),
       };
 
-  static Stream<String> _platformExchange(String request) async* {
-    if (Platform.isAndroid) {
-      yield* exchangeInProcess(request);
-      return;
-    }
-    if (!Platform.isWindows) {
-      throw const PairingFailure('当前系统不支持配对组件。');
-    }
-    final directory = File(Platform.resolvedExecutable).parent.path;
-    yield* exchangeWithPairingExecutable(
-        '$directory\\lulu_pairing_worker.exe', request);
-  }
-}
-
-/// Anonymous pipes only. The process command line has no credentials.
-Stream<String> exchangeWithPairingExecutable(
-    String executable, String request) async* {
-  if (!await File(executable).exists()) {
-    throw const PairingFailure('找不到配对组件，请重新安装 LULU。');
-  }
-  final worker = await Process.start(executable, const [], runInShell: false);
-  unawaited(worker.stderr.drain<void>());
-  try {
-    worker.stdin.add(utf8.encode('$request\n'));
-    await worker.stdin.close();
-    yield* worker.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter());
-  } finally {
-    worker.kill();
-    await worker.exitCode;
-  }
+  static Stream<String> _platformExchange(String request) =>
+      exchangeInProcess(request);
 }
