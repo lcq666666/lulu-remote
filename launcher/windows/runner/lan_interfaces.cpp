@@ -4,9 +4,11 @@
 #include <iphlpapi.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 #include "lan_interfaces.h"
+#include "utils.h"
 
 std::vector<LanInterfaceAddress> ActiveLanInterfaceAddresses() {
   constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
@@ -47,4 +49,47 @@ std::vector<LanInterfaceAddress> ActiveLanInterfaceAddresses() {
     }
   }
   return addresses;
+}
+
+std::vector<WiredAdapterMac> ActiveWiredMacAddresses() {
+  constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+      GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG size = 15 * 1024;
+  std::vector<std::uint8_t> buffer;
+  IP_ADAPTER_ADDRESSES* head = nullptr;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (size == 0 || size > 1024 * 1024) return {};
+    buffer.resize(size);
+    head = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+    const auto result =
+        GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, head, &size);
+    if (result == NO_ERROR) break;
+    head = nullptr;
+    if (result != ERROR_BUFFER_OVERFLOW) return {};
+  }
+  std::vector<WiredAdapterMac> macs;
+  for (auto* adapter = head; adapter; adapter = adapter->Next) {
+    if (adapter->IfType != IF_TYPE_ETHERNET_CSMACD ||
+        adapter->PhysicalAddressLength != 6) {
+      continue;
+    }
+    MIB_IF_ROW2 row{};
+    row.InterfaceLuid = adapter->Luid;
+    if (GetIfEntry2(&row) != NO_ERROR ||
+        !row.InterfaceAndOperStatusFlags.HardwareInterface) {
+      continue;
+    }
+    char formatted[18]{};
+    std::snprintf(formatted, sizeof(formatted),
+                  "%02X:%02X:%02X:%02X:%02X:%02X",
+                  adapter->PhysicalAddress[0], adapter->PhysicalAddress[1],
+                  adapter->PhysicalAddress[2], adapter->PhysicalAddress[3],
+                  adapter->PhysicalAddress[4], adapter->PhysicalAddress[5]);
+    std::string label = adapter->FriendlyName
+                            ? Utf8FromUtf16(adapter->FriendlyName)
+                            : "Ethernet";
+    macs.push_back({std::move(label), formatted});
+    if (macs.size() >= 16) break;
+  }
+  return macs;
 }

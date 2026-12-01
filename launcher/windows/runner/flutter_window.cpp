@@ -75,6 +75,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  display_manager_.RestoreAll();
   privacy_screen_.Hide();
   if (tray_channel_) {
     tray_channel_->SetMethodCallHandler(nullptr);
@@ -217,6 +218,76 @@ void FlutterWindow::HandleTrayCall(
       return;
     }
     result->Success(flutter::EncodableValue(_wcsicmp(name, L"Default") != 0));
+  } else if (method == "listDisplays") {
+    flutter::EncodableList list;
+    for (const auto& display : display_manager_.ListDisplays()) {
+      flutter::EncodableList modes;
+      for (const auto& m : display.modes) {
+        modes.emplace_back(flutter::EncodableMap{
+            {flutter::EncodableValue("width"), flutter::EncodableValue(m.width)},
+            {flutter::EncodableValue("height"), flutter::EncodableValue(m.height)},
+            {flutter::EncodableValue("refreshHz"), flutter::EncodableValue(m.refresh_hz)},
+        });
+      }
+      list.emplace_back(flutter::EncodableMap{
+          {flutter::EncodableValue("deviceName"), flutter::EncodableValue(display.device_name)},
+          {flutter::EncodableValue("friendlyName"), flutter::EncodableValue(display.friendly_name)},
+          {flutter::EncodableValue("primary"), flutter::EncodableValue(display.primary)},
+          {flutter::EncodableValue("isVirtual"), flutter::EncodableValue(display.is_virtual)},
+          {flutter::EncodableValue("currentWidth"), flutter::EncodableValue(display.current_width)},
+          {flutter::EncodableValue("currentHeight"), flutter::EncodableValue(display.current_height)},
+          {flutter::EncodableValue("currentHz"), flutter::EncodableValue(display.current_hz)},
+          {flutter::EncodableValue("supportedModes"), flutter::EncodableValue(modes)},
+      });
+    }
+    result->Success(flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("displays"), flutter::EncodableValue(list)},
+        {flutter::EncodableValue("hasSavedSnapshot"),
+         flutter::EncodableValue(display_manager_.HasSavedSnapshots())},
+    }));
+  } else if (method == "setDisplayResolution") {
+    const auto* args = call.arguments() ?
+        std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
+    if (!args) {
+      result->Error("display_arguments");
+      return;
+    }
+    const auto dev_it = args->find(flutter::EncodableValue("deviceName"));
+    const auto w_it = args->find(flutter::EncodableValue("width"));
+    const auto h_it = args->find(flutter::EncodableValue("height"));
+    const auto hz_it = args->find(flutter::EncodableValue("refreshHz"));
+    const auto* dev = dev_it == args->end() ? nullptr : std::get_if<std::string>(&dev_it->second);
+    const auto* w = w_it == args->end() ? nullptr : std::get_if<int32_t>(&w_it->second);
+    const auto* h = h_it == args->end() ? nullptr : std::get_if<int32_t>(&h_it->second);
+    const auto* hz = hz_it == args->end() ? nullptr : std::get_if<int32_t>(&hz_it->second);
+    if (!dev || !w || !h) {
+      result->Error("display_arguments");
+      return;
+    }
+    const bool ok = display_manager_.SetResolution(*dev, *w, *h, hz ? *hz : 60);
+    result->Success(flutter::EncodableValue(ok));
+  } else if (method == "restoreDisplays") {
+    result->Success(flutter::EncodableValue(display_manager_.RestoreAll()));
+  } else if (method == "hardwareTelemetry") {
+    const auto snap = display_manager_.ReadHardwareTelemetry();
+    result->Success(flutter::EncodableValue(flutter::EncodableMap{
+        {flutter::EncodableValue("cpuPercent"), flutter::EncodableValue(snap.cpu_percent)},
+        {flutter::EncodableValue("memoryUsedMb"), flutter::EncodableValue(snap.memory_used_mb)},
+        {flutter::EncodableValue("memoryTotalMb"), flutter::EncodableValue(snap.memory_total_mb)},
+        {flutter::EncodableValue("gpuName"), flutter::EncodableValue(snap.gpu_name)},
+        {flutter::EncodableValue("uptimeSeconds"), flutter::EncodableValue(snap.uptime_seconds)},
+    }));
+  } else if (method == "wiredMacAddresses") {
+    flutter::EncodableList list;
+    for (const auto& item : ActiveWiredMacAddresses()) {
+      list.emplace_back(flutter::EncodableMap{
+          {flutter::EncodableValue("name"), flutter::EncodableValue(item.name)},
+          {flutter::EncodableValue("mac"), flutter::EncodableValue(item.mac)},
+      });
+    }
+    result->Success(flutter::EncodableValue(list));
+  } else if (method == "sendSas") {
+    result->Success(flutter::EncodableValue(DisplayManager::TriggerSendSas()));
   } else if (method == "wakeLanInterfaces") {
     flutter::EncodableList addresses;
     for (const auto& address : ActiveLanInterfaceAddresses()) {
