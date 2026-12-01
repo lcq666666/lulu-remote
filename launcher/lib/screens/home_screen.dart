@@ -18,6 +18,7 @@ import '../services/moonlight_launcher.dart';
 import '../services/power_service.dart';
 import '../services/remote_preview_store.dart';
 import '../services/secure_store.dart';
+import '../services/sunshine_session_client.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay_service.dart';
 import '../widgets/device_card.dart';
@@ -64,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _launcher = MoonlightLauncher();
   final _secureStore = SecureStore();
   final _previewStore = RemotePreviewStore.instance;
+  final _sunshineSessions = SunshineSessionClient();
 
   List<Device> _devices = [];
   Map<String, _HostCheck> _status = {};
@@ -205,13 +207,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _connect(Device device) async {
     if (_connectingId != null || _saving) return;
-    if (Platform.isAndroid) {
-      await _showAndroidHelp(device);
-      return;
-    }
     setState(() => _connectingId = device.id);
     try {
-      if (Platform.isWindows) {
+      if (Platform.isAndroid) {
+        await _connectAndroidBuiltIn(device);
+      } else if (Platform.isWindows) {
         await _connectWindows(device);
       } else {
         _snack('这个平台还不支持一键连接，请用 Windows 或安卓。');
@@ -220,10 +220,56 @@ class _HomeScreenState extends State<HomeScreen> {
       _snack(e.message);
     } on MoonlightLaunchException catch (e) {
       _snack(e.message);
+    } on SunshineSessionException catch (e) {
+      if (e.needsPairing) {
+        _snack(e.message);
+        if (mounted) {
+          setState(() => _connectingId = null);
+          await _openPairing(device);
+        }
+        return;
+      }
+      _snack(e.message);
     } catch (e) {
       _snack('连接失败：$e');
     } finally {
       if (mounted) setState(() => _connectingId = null);
+    }
+  }
+
+  Future<void> _connectAndroidBuiltIn(Device device) async {
+    final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
+    final session = await _sunshineSessions.startOrResume(
+      device: device,
+      preset: _preset,
+      extraQueryParameters: extraQuery,
+    );
+    if (!mounted) return;
+    if (!device.paired || device.appId != session.appId) {
+      final updated = device.copyWith(paired: true, appId: session.appId);
+      await _deviceStore.updateDevice(updated);
+      if (mounted) {
+        setState(() => _devices = [
+              for (final saved in _devices)
+                if (saved.id == updated.id) updated else saved,
+            ]);
+      }
+    }
+    final previewPath =
+        _savePreviews ? _previewStore.previewPathFor(device.id) : null;
+    final outcome = await _launcher.launchBuiltInAndroidStream(
+      session,
+      savePreview: _savePreviews,
+      previewPath: previewPath,
+    );
+    if (!mounted) return;
+    if (outcome.previewSaved && _savePreviews) {
+      final previews =
+          await _previewStore.loadAll(_devices.map((item) => item.id));
+      if (mounted) setState(() => _previews = previews);
+    }
+    if (outcome.error case final message? when message.isNotEmpty) {
+      _snack(message);
     }
   }
 
@@ -901,6 +947,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 16),
                   _presetBar(),
                   const SizedBox(height: 20),
+                ] else if (Platform.isAndroid) ...[
+                  _presetBar(),
+                  const SizedBox(height: 14),
                 ],
                 if (_loading)
                   const Padding(
@@ -960,9 +1009,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       mobile: !windows,
                                       busy: _busy,
                                       onConnect: () => _connect(device),
-                                      connectLabel: Platform.isAndroid
-                                          ? '连接 Moonlight'
-                                          : null,
+                                      connectLabel: null,
                                       onWake: device.wakeMac == null
                                           ? null
                                           : () => _wake(device),

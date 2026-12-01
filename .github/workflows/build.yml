@@ -238,6 +238,14 @@ jobs:
       - name: Generate missing Android runner files
         working-directory: launcher
         run: flutter create --platforms=android --org=com.lulu --project-name=remote --no-pub .
+      - name: Ensure Android NDK and CMake for built-in Moonlight engine
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "cmake;3.22.1" || true
+      - name: Run Android native input & viewport unit tests
+        working-directory: launcher
+        run: |
+          flutter pub get
+          (cd android && ./gradlew testDebugUnitTest)
       - name: Build the Android APK
         env:
           HAS_RELEASE_KEY: ${{ steps.keystore.outputs.configured }}
@@ -349,7 +357,7 @@ jobs:
 
             ### Android
 
-            安装 `LULU-Remote-release.apk`。旧版独立配对组件可在安装成功后卸载。手机仍需安装 Moonlight，首次连接在 Moonlight 内完成 PIN 配对。
+            安装唯一的 `LULU-Remote-release.apk`（已内置 Moonlight 串流内核、硬件解码与改良外设键鼠交互，无需再安装外部 Moonlight 或独立配对伴侣 APK；旧版独立配对组件可在安装后卸载）。
 
             组件版本、校验值和许可信息见 `MANIFEST.md`。
           fail_on_unmatched_files: true

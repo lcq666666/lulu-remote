@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../models/device.dart';
 import '../models/quality_preset.dart';
+import 'sunshine_session_client.dart';
 
-/// Launches the stock Moonlight clients. LULU never renders video itself.
+/// Launches the Windows Moonlight Qt client or the built-in Android single-APK
+/// Moonlight streaming engine.
 class MoonlightLauncher {
   static const _channel = MethodChannel('lulu.remote/launch');
   static const _windowsChannel = MethodChannel('lulu/host_tray');
@@ -91,6 +93,38 @@ class MoonlightLauncher {
       throw const MoonlightNotInstalledException('没有可运行的 Windows 连接组件。');
     }
     await client.quit(device);
+  }
+
+  /// Queries moonlight-common-c's recommended extra /launch query parameters.
+  Future<String> getBuiltInLaunchQueryParameters() async {
+    if (!Platform.isAndroid) return '';
+    try {
+      return await _channel
+              .invokeMethod<String>('getLaunchUrlQueryParameters') ??
+          '';
+    } on PlatformException {
+      return '';
+    } on MissingPluginException {
+      return '';
+    }
+  }
+
+  /// Starts the built-in Android single-APK Moonlight streaming Activity.
+  Future<({bool ok, String? error, bool previewSaved})>
+      launchBuiltInAndroidStream(
+    SunshineStreamSession session, {
+    required bool savePreview,
+    String? previewPath,
+  }) async {
+    final reply = await _channel.invokeMapMethod<String, dynamic>(
+      'launchBuiltInStream',
+      session.toNativeArgs(savePreview: savePreview, previewPath: previewPath),
+    );
+    return (
+      ok: reply?['ok'] as bool? ?? false,
+      error: reply?['error'] as String?,
+      previewSaved: reply?['previewSaved'] as bool? ?? false,
+    );
   }
 
   Future<bool> openAndroid() async =>

@@ -35,6 +35,8 @@ class RemotePreviewStore {
     }
   }
 
+  String previewPathFor(String deviceId) => _fileFor(deviceId).path;
+
   Future<File?> loadPreview(String deviceId) async {
     if (!await isEnabled()) return null;
     final file = _fileFor(deviceId);
