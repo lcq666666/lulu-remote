@@ -10,16 +10,16 @@ include(FetchContent)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
-# 1. mbedTLS (crypto backend for moonlight-common-c; pure C, no Perl/NASM needed)
+# 1. mbedTLS (crypto backend for moonlight-common-c; official release tarball
+#    includes pre-generated PSA/error tables so no Python/Jinja2 step is needed)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(GEN_FILES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     mbedtls
-    GIT_REPOSITORY https://github.com/Mbed-TLS/mbedtls.git
-    GIT_TAG v3.6.2
-    GIT_SHALLOW TRUE
-    GIT_SUBMODULES "framework"
+    URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 # 2. libopus (low-latency audio decoder)
@@ -40,7 +40,7 @@ set(USE_MBEDTLS ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     moonlight_common_c
     GIT_REPOSITORY https://github.com/moonlight-stream/moonlight-common-c.git
-    GIT_TAG ff76040
+    GIT_TAG ff760406382ab819c1d371e954ac6a3de4f9984a
     GIT_SUBMODULES "enet;nanors"
 )
 

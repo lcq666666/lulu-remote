@@ -241,11 +241,13 @@ jobs:
       - name: Ensure Android NDK and CMake for built-in Moonlight engine
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "cmake;3.22.1" || true
+          test -d "$ANDROID_HOME/ndk/27.0.12077973"
+          test -d "$ANDROID_HOME/cmake/3.22.1"
       - name: Run Android native input & viewport unit tests
         working-directory: launcher
         run: |
           flutter pub get
-          (cd android && ./gradlew testDebugUnitTest)
+          (cd android && ./gradlew :app:testDebugUnitTest --stacktrace)
       - name: Build the Android APK
         env:
           HAS_RELEASE_KEY: ${{ steps.keystore.outputs.configured }}
