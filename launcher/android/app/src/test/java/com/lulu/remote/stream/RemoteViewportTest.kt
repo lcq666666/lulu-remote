@@ -58,4 +58,32 @@ class RemoteViewportTest {
         assertEquals(0f, vp.offsetX, 0.001f)
         assertEquals(0f, vp.offsetY, 0.001f)
     }
+
+    @Test
+    fun keyboardInsetKeepsWindowsTaskbarAboveKeyboardInPortraitAndLandscape() {
+        val vp = RemoteViewport()
+        // Landscape phone: 2400x1080 showing 1920x1080 desktop, 360px keyboard opens at bottom
+        vp.fit(containerW = 2400, containerH = 1080, videoW = 1920, videoH = 1080)
+        assertTrue(vp.setKeyboardInset(360))
+        // Available height is 720px -> desktop fits cleanly inside [0, 720], taskbar never covered
+        assertTrue(vp.top >= 0f)
+        assertTrue(vp.top + vp.height <= 720.5f)
+        assertEquals(720, vp.baseHeight)
+        assertEquals(1280, vp.baseWidth)
+
+        // Closing keyboard restores full 1920x1080 viewport immediately
+        assertTrue(vp.setKeyboardInset(0))
+        assertEquals(1920, vp.baseWidth)
+        assertEquals(1080, vp.baseHeight)
+
+        // Portrait phone: 1080x2400 showing 1920x1080 desktop (1080x607), 700px keyboard opens
+        vp.fit(containerW = 1080, containerH = 2400, videoW = 1920, videoH = 1080)
+        val fullW = vp.baseWidth
+        val fullH = vp.baseHeight
+        assertTrue(vp.setKeyboardInset(700))
+        // Portrait keeps 100% full desktop size and lifts above keyboard
+        assertEquals(fullW, vp.baseWidth)
+        assertEquals(fullH, vp.baseHeight)
+        assertTrue(vp.top + vp.height <= 1700.5f)
+    }
 }

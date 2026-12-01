@@ -179,7 +179,7 @@ class StreamInputView(
 
     fun setKeyboardInset(insetPx: Int) {
         if (viewport.setKeyboardInset(insetPx)) {
-            applyViewportTransform()
+            updateSurfaceLayout()
         }
     }
 
@@ -830,7 +830,19 @@ class StreamInputView(
     private fun fitVideo() {
         if (width <= 0 || height <= 0) return
         viewport.fit(width, height, videoW, videoH)
-        surfaceView.layoutParams = LayoutParams(viewport.baseWidth, viewport.baseHeight, Gravity.CENTER)
+        updateSurfaceLayout()
+    }
+
+    private fun updateSurfaceLayout() {
+        if (viewport.baseWidth <= 0 || viewport.baseHeight <= 0) return
+        surfaceView.layoutParams = LayoutParams(
+            viewport.baseWidth,
+            viewport.baseHeight,
+            Gravity.TOP or Gravity.START
+        ).apply {
+            leftMargin = viewport.baseLeft
+            topMargin = viewport.baseTop
+        }
         applyViewportTransform()
     }
 

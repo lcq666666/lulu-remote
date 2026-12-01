@@ -35,6 +35,9 @@ class RemoteViewport {
     var containerHeight: Int = 0
         private set
 
+    private var videoWidth: Int = 0
+    private var videoHeight: Int = 0
+
     var scale: Float = 1f
         private set
     var offsetX: Float = 0f
@@ -55,12 +58,20 @@ class RemoteViewport {
         if (containerW <= 0 || containerH <= 0 || videoW <= 0 || videoH <= 0) return
         containerWidth = containerW
         containerHeight = containerH
-        val fitScale = min(containerW.toDouble() / videoW, containerH.toDouble() / videoH)
-        baseWidth = max(1, (videoW * fitScale).toInt())
-        baseHeight = max(1, (videoH * fitScale).toInt())
-        baseLeft = (containerW - baseWidth) / 2
-        baseTop = (containerH - baseHeight) / 2
+        videoWidth = videoW
+        videoHeight = videoH
+        recomputeBaseBounds()
         constrainOffset()
+    }
+
+    private fun recomputeBaseBounds() {
+        if (containerWidth <= 0 || containerHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+        val availableH = max(1, containerHeight - keyboardInset)
+        val fitScale = min(containerWidth.toDouble() / videoWidth, availableH.toDouble() / videoHeight)
+        baseWidth = max(1, (videoWidth * fitScale).toInt())
+        baseHeight = max(1, (videoHeight * fitScale).toInt())
+        baseLeft = (containerWidth - baseWidth) / 2
+        baseTop = (availableH - baseHeight) / 2
     }
 
     /** Inclusive bounds check with optional letterbox edge tolerance (px). */
@@ -107,8 +118,10 @@ class RemoteViewport {
         val safe = max(0, inset)
         if (keyboardInset == safe) return false
         keyboardInset = safe
-        if (safe == 0 && !isZoomed) {
+        recomputeBaseBounds()
+        if (!isZoomed) {
             edgePanned = false
+            offsetX = 0f
             offsetY = 0f
         }
         constrainOffset()

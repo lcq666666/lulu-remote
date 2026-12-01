@@ -1,7 +1,7 @@
 name: lulu_remote
 description: "LULU Remote (强哥远程) — GPL-3.0-only zero-relay remote desktop built on Sunshine + Moonlight protocol + private overlay networking (LAN / Tailscale / ZeroTier / NatPierce) with a single-APK Android streaming engine and private TCP 47995 companion."
 publish_to: "none"
-version: 0.4.0-rc.4+51
+version: 0.4.0-rc.5+52
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

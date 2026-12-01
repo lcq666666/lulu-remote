@@ -6,6 +6,9 @@ package com.lulu.remote.stream
  * All constants mirror `Limelight.h`.
  */
 object MoonlightBridge {
+    /** Serializes nativeStartConnection / nativeStopConnection across rapid reconnects. */
+    val sessionLock = Any()
+
     init {
         System.loadLibrary("lulu_stream")
     }

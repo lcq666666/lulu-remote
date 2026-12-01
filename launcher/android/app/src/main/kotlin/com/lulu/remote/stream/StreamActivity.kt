@@ -215,8 +215,16 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        virtualMouse = VirtualMouseOverlay(this, streamView).apply {
-            visibility = if (!viewOnlyMode && prefs.getBoolean("virtualMouseVisible", false)) {
+        virtualMouse = VirtualMouseOverlay(
+            context = this,
+            streamView = streamView,
+            onRequestClose = {
+                virtualMouse.visibility = View.GONE
+                prefs.edit().putBoolean("virtualMouseVisible", false).apply()
+                pushControlsState(MoonlightBridge.getStats())
+            }
+        ).apply {
+            visibility = if (!viewOnlyMode && prefs.getBoolean("virtualMouseVisible", true)) {
                 View.VISIBLE
             } else {
                 View.GONE
@@ -225,9 +233,9 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         val dp = resources.displayMetrics.density
         rootFrame.addView(
             virtualMouse,
-            FrameLayout.LayoutParams((164 * dp).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                bottomMargin = (24 * dp).toInt()
-                rightMargin = (16 * dp).toInt()
+            FrameLayout.LayoutParams((212 * dp).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                bottomMargin = (56 * dp).toInt()
+                rightMargin = (14 * dp).toInt()
             }
         )
 
@@ -463,6 +471,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
 
         setContentView(rootFrame)
         applyImmersiveSystemBars()
+        installImeInsetsListener()
 
         inputManager = getSystemService(InputManager::class.java)?.also {
             it.registerInputDeviceListener(this, mainHandler)
@@ -472,6 +481,9 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         startNativeStream()
         mainHandler.postDelayed(statsTicker, 1000L)
     }
+
+    @Volatile
+    private var lastStageFailure: String? = null
 
     private fun startNativeStream() {
         val address = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
@@ -494,26 +506,61 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
 
         val supportedFormats = HardwareVideoDecoder.detectSupportedVideoFormats(codecPreference)
         connectionThread = Thread({
-            val rc = MoonlightBridge.nativeStartConnection(
-                address,
-                appVersion,
-                gfeVersion,
-                rtspUrl,
-                codecSupport,
-                width,
-                height,
-                fps,
-                bitrate,
-                1024,
-                supportedFormats,
-                fps * 100,
-                riKey,
-                riKeyId,
-                this
-            )
-            if (rc != 0 && !stopping.get()) {
+            var lastRc = -1
+            for (attempt in 1..2) {
+                if (stopping.get()) break
+                lastStageFailure = null
+                if (attempt == 2) {
+                    mainHandler.post {
+                        pushControlsState(
+                            MoonlightBridge.getStats(),
+                            statusOverride = "正在重试建立串流通道（2/2）…"
+                        )
+                    }
+                    try {
+                        Thread.sleep(600L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+                if (stopping.get()) break
+                val rc = synchronized(MoonlightBridge.sessionLock) {
+                    if (stopping.get()) {
+                        0
+                    } else {
+                        MoonlightBridge.nativeStartConnection(
+                            address,
+                            appVersion,
+                            gfeVersion,
+                            rtspUrl,
+                            codecSupport,
+                            width,
+                            height,
+                            fps,
+                            bitrate,
+                            1024,
+                            supportedFormats,
+                            fps * 100,
+                            riKey,
+                            riKeyId,
+                            this
+                        )
+                    }
+                }
+                lastRc = rc
+                if (rc == 0 || stopping.get()) break
+                synchronized(MoonlightBridge.sessionLock) {
+                    try {
+                        MoonlightBridge.nativeStopConnection()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            if (lastRc != 0 && !stopping.get()) {
+                val msg = lastStageFailure
+                    ?: "无法建立串流连接（错误码 $lastRc）。请确认 Sunshine 正在运行且 UDP 端口可达。"
                 mainHandler.post {
-                    finishWithError("无法建立串流连接（错误码 $rc）。请确认 Sunshine 正在运行且 UDP 端口可达。")
+                    finishWithError(msg)
                 }
             }
         }, "LuluMoonlightStart").apply { start() }
@@ -942,10 +989,56 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         }
     }
 
+    private var systemImeBottomInset: Int = 0
+
+    @Suppress("DEPRECATION")
+    private fun installImeInsetsListener() {
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
+            val imeBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            } else {
+                insets.systemWindowInsetBottom
+            }
+            if (imeBottom != systemImeBottomInset) {
+                systemImeBottomInset = imeBottom
+                updateKeyboardInset()
+            }
+            insets
+        }
+    }
+
     private fun updateKeyboardInset() {
         keyboard.post {
-            val inset = if (keyboard.isOpen) keyboard.height else 0
-            streamView.setKeyboardInset(inset)
+            val dp = resources.displayMetrics.density
+            val lp = keyboard.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                val targetGravity = if (keyboard.isDockedTop) Gravity.TOP else Gravity.BOTTOM
+                val targetBottomMargin = if (keyboard.isDockedTop) 0 else systemImeBottomInset
+                if (lp.gravity != targetGravity || lp.bottomMargin != targetBottomMargin) {
+                    lp.gravity = targetGravity
+                    lp.bottomMargin = targetBottomMargin
+                    keyboard.layoutParams = lp
+                }
+            }
+            val kbHeight = if (keyboard.isOpen) keyboard.height else 0
+            val bottomInset = if (keyboard.isDockedTop) {
+                systemImeBottomInset
+            } else {
+                systemImeBottomInset + kbHeight
+            }
+            streamView.setKeyboardInset(bottomInset)
+
+            // Keep virtual mouse floating cleanly above the keyboard/IME and taskbar
+            val vmLp = virtualMouse.layoutParams as? FrameLayout.LayoutParams
+            if (vmLp != null) {
+                val baseMargin = (56 * dp).toInt()
+                val targetVmMargin = if (bottomInset > 0) bottomInset + (12 * dp).toInt() else baseMargin
+                if (vmLp.bottomMargin != targetVmMargin) {
+                    vmLp.bottomMargin = targetVmMargin
+                    virtualMouse.translationY = 0f
+                    virtualMouse.layoutParams = vmLp
+                }
+            }
         }
     }
 
@@ -1038,9 +1131,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     override fun onStageComplete(stage: Int) = Unit
 
     override fun onStageFailed(stage: Int, stageName: String, errorCode: Int) {
-        mainHandler.post {
-            finishWithError("连接阶段 $stageName 失败（错误码 $errorCode）。")
-        }
+        lastStageFailure = "连接阶段 $stageName 失败（错误码 $errorCode）。"
     }
 
     override fun onConnectionStarted() {
@@ -1165,10 +1256,12 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         setResult(if (errorMessage == null) RESULT_OK else RESULT_CANCELED, resultIntent)
 
         Thread({
-            try {
-                MoonlightBridge.nativeInterruptConnection()
-                MoonlightBridge.nativeStopConnection()
-            } catch (_: Throwable) {
+            synchronized(MoonlightBridge.sessionLock) {
+                try {
+                    MoonlightBridge.nativeInterruptConnection()
+                    MoonlightBridge.nativeStopConnection()
+                } catch (_: Throwable) {
+                }
             }
         }, "LuluMoonlightStop").start()
 
@@ -1185,10 +1278,12 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         StreamForegroundService.stop(this)
         if (stopping.compareAndSet(false, true)) {
             Thread({
-                try {
-                    MoonlightBridge.nativeInterruptConnection()
-                    MoonlightBridge.nativeStopConnection()
-                } catch (_: Throwable) {
+                synchronized(MoonlightBridge.sessionLock) {
+                    try {
+                        MoonlightBridge.nativeInterruptConnection()
+                        MoonlightBridge.nativeStopConnection()
+                    } catch (_: Throwable) {
+                    }
                 }
             }, "LuluMoonlightDestroy").start()
         }

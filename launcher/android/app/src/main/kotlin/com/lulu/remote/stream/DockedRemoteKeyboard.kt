@@ -69,6 +69,7 @@ class DockedRemoteKeyboard(
     }
 
     private val switchModeButton: TextView
+    private val dockPositionButton: TextView
     private val lettersTab: TextView
     private val symbolsTab: TextView
     private val shortcutStrip: HorizontalScrollView
@@ -78,6 +79,8 @@ class DockedRemoteKeyboard(
     var isOpen = false
         private set
     var isComputerMode = false
+        private set
+    var isDockedTop = false
         private set
     var isSymbolsPage = false
         private set
@@ -174,17 +177,26 @@ class DockedRemoteKeyboard(
             rightMargin = dp(6f)
         })
 
+        dockPositionButton = toolbarChip("置顶") {
+            isDockedTop = !isDockedTop
+            render()
+            onVisibilityChanged()
+        }
+        toolbar.addView(dockPositionButton, LayoutParams(LayoutParams.WRAP_CONTENT, dp(34f)).apply {
+            rightMargin = dp(4f)
+        })
+
         val hideBtn = toolbarChip("收起") { close() }
         toolbar.addView(hideBtn, LayoutParams(LayoutParams.WRAP_CONTENT, dp(34f)))
 
-        header.addView(toolbar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)))
-        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(44f)))
+        header.addView(toolbar, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(42f)))
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(42f)))
 
         keyBed = LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(4f), dp(4f), dp(4f), dp(8f))
+            setPadding(dp(4f), dp(4f), dp(4f), dp(6f))
         }
-        addView(keyBed, LayoutParams(LayoutParams.MATCH_PARENT, dp(228f)))
+        addView(keyBed, LayoutParams(LayoutParams.MATCH_PARENT, preferredKeyBedHeight()))
 
         render()
     }
@@ -308,12 +320,22 @@ class DockedRemoteKeyboard(
         imm?.hideSoftInputFromWindow(windowToken, 0)
     }
 
+    private fun preferredKeyBedHeight(): Int {
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        return dp(if (landscape) 184f else 220f)
+    }
+
     private fun render() {
         switchModeButton.text = if (isComputerMode) "系统键盘" else "电脑键盘"
+        dockPositionButton.text = if (isDockedTop) "置底" else "置顶"
         lettersTab.visibility = if (isComputerMode) VISIBLE else GONE
         symbolsTab.visibility = if (isComputerMode) VISIBLE else GONE
         shortcutStrip.visibility = if (isComputerMode) GONE else VISIBLE
         keyBed.visibility = if (isComputerMode) VISIBLE else GONE
+        val targetHeight = preferredKeyBedHeight()
+        if (keyBed.layoutParams?.height != targetHeight) {
+            keyBed.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, targetHeight)
+        }
 
         styleTab(lettersTab, !isSymbolsPage)
         styleTab(symbolsTab, isSymbolsPage)

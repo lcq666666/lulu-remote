@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -142,5 +144,125 @@ void main() {
       throwsA(isA<SunshineSessionException>()
           .having((e) => e.needsPairing, 'needsPairing', isTrue)),
     );
+  });
+
+  test('retries transient /serverinfo timeout over mobile/Tailscale path',
+      () async {
+    var plainAttempts = 0;
+    var tlsAttempts = 0;
+    final pairedDevice = device.copyWith(paired: true, appId: 881448767);
+    final client = SunshineSessionClient(random: Random(1));
+    final session = await client.startOrResume(
+      device: pairedDevice,
+      preset: QualityPreset.office1080,
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async {
+        plainAttempts++;
+        if (plainAttempts == 1) {
+          throw const SocketException('transient DERP warmup');
+        }
+        return XmlDocument.parse(
+            '<root status_code="200"><HttpsPort>47984</HttpsPort></root>');
+      },
+      tlsFetcherOverride: (uri) async {
+        if (uri.path == '/serverinfo') {
+          if (plainAttempts == 2 && tlsAttempts++ == 0) {
+            throw TimeoutException('transient TLS warmup');
+          }
+          return XmlDocument.parse(
+            '<root status_code="200">'
+            '<PairStatus>1</PairStatus>'
+            '<appversion>7.1.431.-1</appversion>'
+            '<currentgame>0</currentgame>'
+            '</root>',
+          );
+        }
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
+          '</root>',
+        );
+      },
+    );
+
+    expect(plainAttempts, 2);
+    expect(session.resumed, isFalse);
+  });
+
+  test('falls back from stale /resume failure to /cancel then /launch',
+      () async {
+    final paths = <String>[];
+    final pairedDevice = device.copyWith(paired: true, appId: 881448767);
+    final client = SunshineSessionClient(random: Random(9));
+    final session = await client.startOrResume(
+      device: pairedDevice,
+      preset: QualityPreset.office1080,
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async => XmlDocument.parse(
+          '<root status_code="200"><HttpsPort>47984</HttpsPort></root>'),
+      tlsFetcherOverride: (uri) async {
+        paths.add(uri.path);
+        if (uri.path == '/serverinfo') {
+          return XmlDocument.parse(
+            '<root status_code="200">'
+            '<PairStatus>1</PairStatus>'
+            '<appversion>7.1.431.-1</appversion>'
+            '<currentgame>881448767</currentgame>'
+            '</root>',
+          );
+        }
+        if (uri.path == '/resume') {
+          return XmlDocument.parse(
+            '<root status_code="500" status_message="stale session" />',
+          );
+        }
+        if (uri.path == '/cancel') {
+          return XmlDocument.parse('<root status_code="200"><cancel>1</cancel></root>');
+        }
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
+          '</root>',
+        );
+      },
+    );
+
+    expect(paths, ['/serverinfo', '/resume', '/cancel', '/launch']);
+    expect(session.resumed, isFalse);
+  });
+
+  test('cancels conflicting running app before calling /launch', () async {
+    final paths = <String>[];
+    final pairedDevice = device.copyWith(paired: true, appId: 881448767);
+    final client = SunshineSessionClient(random: Random(11));
+    await client.startOrResume(
+      device: pairedDevice,
+      preset: QualityPreset.office1080,
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async => XmlDocument.parse(
+          '<root status_code="200"><HttpsPort>47984</HttpsPort></root>'),
+      tlsFetcherOverride: (uri) async {
+        paths.add(uri.path);
+        if (uri.path == '/serverinfo') {
+          return XmlDocument.parse(
+            '<root status_code="200">'
+            '<PairStatus>1</PairStatus>'
+            '<appversion>7.1.431.-1</appversion>'
+            '<currentgame>99999</currentgame>'
+            '</root>',
+          );
+        }
+        if (uri.path == '/cancel') {
+          return XmlDocument.parse('<root status_code="200"><cancel>1</cancel></root>');
+        }
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
+          '</root>',
+        );
+      },
+    );
+
+    expect(paths, ['/serverinfo', '/cancel', '/launch']);
   });
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -116,6 +117,7 @@ class SunshineSessionClient {
     String extraQueryParameters = '',
     XmlFetcher? plainFetcherOverride,
     XmlFetcher? tlsFetcherOverride,
+    Duration retryDelay = const Duration(milliseconds: 450),
   }) async {
     final certPem = await _secureStore.readClientCertPem();
     final keyPem = await _secureStore.readClientKeyPem();
@@ -155,17 +157,20 @@ class SunshineSessionClient {
             return _getXml(tlsClient!, uri);
           });
 
-      // 1. Probe plaintext /serverinfo for HttpsPort first (Sunshine may run
-      //    on a non-default port offset).
-      final plainInfo = await plainGet(
-        Uri.parse('${device.nvhttpBase}/serverinfo')
-            .replace(queryParameters: {'uniqueid': uniqueId}),
+      // 1. Probe plaintext /serverinfo for HttpsPort first (with 1 automatic retry
+      //    for Tailscale DERP / mobile network cold-start blips).
+      final plainInfo = await _withTransientRetry(
+        () => plainGet(
+          Uri.parse('${device.nvhttpBase}/serverinfo')
+              .replace(queryParameters: {'uniqueid': uniqueId}),
+        ),
+        retryDelay: retryDelay,
       );
       final httpsPort =
           int.tryParse(_xmlText(plainInfo, 'HttpsPort') ?? '') ??
               (device.sunshinePort - 5);
 
-      // 2. Fetch authenticated /serverinfo over mutual TLS.
+      // 2. Fetch authenticated /serverinfo over mutual TLS (with 1 transient retry).
       final infoUri = Uri(
         scheme: 'https',
         host: device.meshAddress,
@@ -173,7 +178,10 @@ class SunshineSessionClient {
         path: '/serverinfo',
         queryParameters: {'uniqueid': uniqueId},
       );
-      final tlsInfo = await tlsGet(infoUri);
+      final tlsInfo = await _withTransientRetry(
+        () => tlsGet(infoUri),
+        retryDelay: retryDelay,
+      );
       final pairStatus = _xmlText(tlsInfo, 'PairStatus');
       if (pairStatus != '1') {
         throw const SunshineSessionException(
@@ -214,8 +222,17 @@ class SunshineSessionClient {
       final riKeyHex = _hexEncode(riKeyBytes);
       final riKeyId = _random.nextInt(0x7fffffff) + 1;
 
-      final resuming = currentGame != 0 && currentGame == appId;
-      final actionPath = resuming ? '/resume' : '/launch';
+      var resuming = currentGame != 0 && currentGame == appId;
+      // If a different app/session is stuck open on Sunshine, cancel it before launching.
+      if (currentGame != 0 && currentGame != appId) {
+        await _bestEffortCancel(
+          tlsGet: tlsGet,
+          device: device,
+          httpsPort: httpsPort,
+          uniqueId: uniqueId,
+        );
+        if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
+      }
 
       final queryParams = <String, String>{
         'uniqueid': uniqueId,
@@ -233,14 +250,44 @@ class SunshineSessionClient {
       };
       _appendExtraQuery(queryParams, extraQueryParameters);
 
-      final launchUri = Uri(
-        scheme: 'https',
-        host: device.meshAddress,
-        port: httpsPort,
-        path: actionPath,
-        queryParameters: queryParams,
-      );
-      final launchDoc = await tlsGet(launchUri);
+      Uri buildActionUri(String path) => Uri(
+            scheme: 'https',
+            host: device.meshAddress,
+            port: httpsPort,
+            path: path,
+            queryParameters: queryParams,
+          );
+
+      XmlDocument launchDoc;
+      if (resuming) {
+        try {
+          launchDoc = await tlsGet(buildActionUri('/resume'));
+          final code = launchDoc.rootElement.getAttribute('status_code');
+          if (code != '200') {
+            throw const SunshineSessionException('stale-resume');
+          }
+        } on Object {
+          // Stale Sunshine session: cleanly cancel and start a fresh /launch.
+          resuming = false;
+          await _bestEffortCancel(
+            tlsGet: tlsGet,
+            device: device,
+            httpsPort: httpsPort,
+            uniqueId: uniqueId,
+          );
+          if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
+          launchDoc = await _withTransientRetry(
+            () => tlsGet(buildActionUri('/launch')),
+            retryDelay: retryDelay,
+          );
+        }
+      } else {
+        launchDoc = await _withTransientRetry(
+          () => tlsGet(buildActionUri('/launch')),
+          retryDelay: retryDelay,
+        );
+      }
+
       final statusCode = launchDoc.rootElement.getAttribute('status_code');
       if (statusCode != '200') {
         final msg = _xmlText(launchDoc, 'status_message') ??
@@ -270,6 +317,10 @@ class SunshineSessionClient {
       throw const SunshineSessionException(
         '安全证书校验失败，对方电脑可能重装了 Sunshine，请重新配对。',
         needsPairing: true,
+      );
+    } on TimeoutException {
+      throw SunshineSessionException(
+        '连接「${device.displayName}」超时，请确认双方组网在线且 Sunshine 正常运行后重试。',
       );
     } on SocketException catch (e) {
       throw SunshineSessionException('无法连接到「${device.displayName}」：${e.message}');
@@ -382,17 +433,56 @@ class SunshineSessionClient {
     return client;
   }
 
+  Future<T> _withTransientRetry<T>(
+    Future<T> Function() action, {
+    required Duration retryDelay,
+  }) async {
+    try {
+      return await action();
+    } on SocketException {
+      if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
+      return action();
+    } on TimeoutException {
+      if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
+      return action();
+    } on HttpException {
+      if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
+      return action();
+    }
+  }
+
+  Future<void> _bestEffortCancel({
+    required XmlFetcher tlsGet,
+    required Device device,
+    required int httpsPort,
+    required String uniqueId,
+  }) async {
+    try {
+      await tlsGet(
+        Uri(
+          scheme: 'https',
+          host: device.meshAddress,
+          port: httpsPort,
+          path: '/cancel',
+          queryParameters: {'uniqueid': uniqueId},
+        ),
+      );
+    } on Object {
+      // Ignore cancel errors and let subsequent /launch report any real issue.
+    }
+  }
+
   Future<XmlDocument> _getXml(HttpClient client, Uri uri) async {
     final request =
-        await client.getUrl(uri).timeout(const Duration(seconds: 8));
+        await client.getUrl(uri).timeout(const Duration(seconds: 10));
     request.followRedirects = false;
     request.persistentConnection = false;
     final response =
-        await request.close().timeout(const Duration(seconds: 12));
+        await request.close().timeout(const Duration(seconds: 15));
     final body = await response
         .transform(utf8.decoder)
         .join()
-        .timeout(const Duration(seconds: 10));
+        .timeout(const Duration(seconds: 12));
     if (response.statusCode != 200) {
       throw SunshineSessionException(
         '对方电脑返回 HTTP ${response.statusCode}，请确认 Sunshine 正常运行。',
