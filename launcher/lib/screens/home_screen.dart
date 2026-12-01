@@ -16,6 +16,7 @@ import '../services/file_transfer_service.dart';
 import '../services/mesh_status_service.dart';
 import '../services/moonlight_launcher.dart';
 import '../services/power_service.dart';
+import '../services/remote_preview_store.dart';
 import '../services/secure_store.dart';
 import '../services/wake_on_lan.dart';
 import '../services/wake_relay_service.dart';
@@ -62,9 +63,13 @@ class _HomeScreenState extends State<HomeScreen> {
   final _mesh = MeshStatusService();
   final _launcher = MoonlightLauncher();
   final _secureStore = SecureStore();
+  final _previewStore = RemotePreviewStore.instance;
 
   List<Device> _devices = [];
   Map<String, _HostCheck> _status = {};
+  Map<String, File> _previews = {};
+  bool _savePreviews = false;
+  String? _selectedGroup;
   QualityPreset _preset = QualityPreset.office1080;
   String? _connectingId;
   final _waking = <String>{};
@@ -92,9 +97,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _load() async {
     final devices = await _deviceStore.load();
+    final savePreviews = await _previewStore.isEnabled();
+    final previews = savePreviews
+        ? await _previewStore.loadAll(devices.map((device) => device.id))
+        : const <String, File>{};
     if (!mounted) return;
     setState(() {
       _devices = devices;
+      _savePreviews = savePreviews;
+      _previews = previews;
       _loading = false;
     });
     await _refreshStatus();
@@ -540,6 +551,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted || confirmed != true) return;
     await _saveDeviceChange(() async {
       await _secureStore.deleteDeviceSecrets(device.id);
+      await _previewStore.deletePreview(device.id);
       await _deviceStore.deleteDevice(device.id);
     });
   }
@@ -549,9 +561,18 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await save();
       final devices = await _deviceStore.load();
+      final previews = _savePreviews
+          ? await _previewStore.loadAll(devices.map((device) => device.id))
+          : const <String, File>{};
       if (!mounted) return;
+      final availableGroups = groupDevices(devices).keys.toSet();
       setState(() {
         _devices = devices;
+        _previews = previews;
+        if (_selectedGroup != null &&
+            !availableGroups.contains(_selectedGroup)) {
+          _selectedGroup = null;
+        }
         _status = {};
       });
       await _refreshStatus();
@@ -764,6 +785,90 @@ class _HomeScreenState extends State<HomeScreen> {
             : const Icon(Icons.refresh, size: 20),
       );
 
+  Future<void> _setSavePreviews(bool enabled) async {
+    if (enabled) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('保存远程画面预览？'),
+          content: const Text(
+            '预览图可能包含远程电脑上的个人或工作画面。开启后仅保存在本机设备卡片中，不纳入备份，你可以随时关闭并清除。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('开启保存'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    await _previewStore.setEnabled(enabled);
+    final previews = enabled
+        ? await _previewStore.loadAll(_devices.map((device) => device.id))
+        : const <String, File>{};
+    if (!mounted) return;
+    setState(() {
+      _savePreviews = enabled;
+      _previews = previews;
+    });
+    showLuluSnack(
+      context,
+      enabled ? '已开启本机远程预览保存。' : '已关闭并清除本机远程预览图。',
+      success: true,
+    );
+  }
+
+  Future<void> _clearPreviews() async {
+    await _previewStore.clearAll();
+    if (!mounted) return;
+    setState(() => _previews = {});
+    showLuluSnack(context, '已清除本机保存的远程预览图。', success: true);
+  }
+
+  Widget _groupFilterStrip(
+      LuluTheme theme, Map<String, List<Device>> allGroups) {
+    final onlineCount = _devices
+        .where((device) => _status[device.id]?.status == HostStatus.online)
+        .length;
+    final hasCustomGroups =
+        allGroups.length > 1 || !allGroups.containsKey('');
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        LuluStatusPill(
+          label: '$onlineCount / ${_devices.length} 台在线',
+          color: onlineCount > 0 ? theme.success : theme.muted,
+          glow: onlineCount > 0,
+          onTap: _busy || _manualRefresh ? null : _refreshFromToolbar,
+        ),
+        if (hasCustomGroups) ...[
+          ChoiceChip(
+            label: Text('全部 (${_devices.length})'),
+            selected: _selectedGroup == null,
+            onSelected: (_) => setState(() => _selectedGroup = null),
+            visualDensity: VisualDensity.compact,
+          ),
+          for (final entry in allGroups.entries)
+            ChoiceChip(
+              label: Text(
+                  '${entry.key.isEmpty ? '未分组' : entry.key} (${entry.value.length})'),
+              selected: _selectedGroup == entry.key,
+              onSelected: (_) => setState(() => _selectedGroup = entry.key),
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ],
+    );
+  }
+
   Widget _connectionPage(bool windows) {
     final theme = LuluTheme.of(context);
     return SafeArea(
@@ -773,7 +878,7 @@ class _HomeScreenState extends State<HomeScreen> {
           alignment: Alignment.topLeft,
           child: ConstrainedBox(
             constraints:
-                BoxConstraints(maxWidth: windows ? 960 : double.infinity),
+                BoxConstraints(maxWidth: windows ? 1120 : double.infinity),
             child: ListView(
               key: const PageStorageKey('devices'),
               padding: windows
@@ -795,7 +900,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ]),
                   const SizedBox(height: 16),
                   _presetBar(),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                 ],
                 if (_loading)
                   const Padding(
@@ -805,21 +910,35 @@ class _HomeScreenState extends State<HomeScreen> {
                   _emptyState(windows, theme)
                 else
                   LayoutBuilder(builder: (context, constraints) {
-                    final columns =
-                        windows && constraints.maxWidth >= 520 ? 2 : 1;
+                    final columns = windows
+                        ? (constraints.maxWidth >= 880
+                            ? 3
+                            : constraints.maxWidth >= 520
+                                ? 2
+                                : 1)
+                        : (constraints.maxWidth >= 600 ? 2 : 1);
                     final width =
                         (constraints.maxWidth - (columns - 1) * 16) / columns;
-                    final groups = groupDevices(_devices);
-                    final showHeadings =
-                        groups.length > 1 || !groups.containsKey('');
+                    final allGroups = groupDevices(_devices);
+                    final selectedGroup = _selectedGroup;
+                    final visibleGroups = selectedGroup == null
+                        ? allGroups
+                        : {
+                            if (allGroups[selectedGroup] case final items?)
+                              selectedGroup: items,
+                          };
+                    final showHeadings = selectedGroup == null &&
+                        (allGroups.length > 1 || !allGroups.containsKey(''));
                     return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (final group in groups.entries) ...[
+                          _groupFilterStrip(theme, allGroups),
+                          const SizedBox(height: 14),
+                          for (final group in visibleGroups.entries) ...[
                             if (showHeadings)
                               Padding(
                                 padding:
-                                    const EdgeInsets.only(top: 8, bottom: 12),
+                                    const EdgeInsets.only(top: 6, bottom: 12),
                                 child: Text(
                                     group.key.isEmpty ? '未分组' : group.key,
                                     style: Theme.of(context)
@@ -836,6 +955,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       status: _status[device.id]?.status,
                                       responseTime: _status[device.id]?.elapsed,
                                       statusDetail: _status[device.id]?.detail,
+                                      previewFile: _previews[device.id],
                                       connecting: _connectingId == device.id,
                                       mobile: !windows,
                                       busy: _busy,
@@ -976,6 +1096,23 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: TextStyle(fontWeight: FontWeight.w600))),
               _themeButtons(mobile: !windows),
             ])),
+        const Divider(),
+        SwitchListTile(
+          value: _savePreviews,
+          onChanged: _setSavePreviews,
+          title: const Text('保存远程画面预览',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: const Text('在设备卡片显示最近一次串流缩略图（仅存本机，关闭立即清除）'),
+        ),
+        if (_previews.isNotEmpty) ...[
+          const Divider(),
+          ListTile(
+            title: Text('清除已保存预览图',
+                style: TextStyle(color: LuluTheme.of(context).danger)),
+            trailing: const Icon(Icons.delete_outline),
+            onTap: _clearPreviews,
+          ),
+        ],
       ]));
 
   Widget _presetBar() {
@@ -986,38 +1123,17 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text('画质预设', style: TextStyle(color: theme.muted, fontSize: 13)),
-          DecoratedBox(
-            decoration: BoxDecoration(
-                color: theme.isDark ? theme.card : const Color(0xFFEEF2F6),
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: theme.border)),
-            child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Wrap(children: [
-                  for (final preset in QualityPreset.all)
-                    Semantics(
-                        selected: preset.id == _preset.id,
-                        child: TextButton(
-                          onPressed: () => setState(
-                              () => _preset = preset.withFps(_preset.fps)),
-                          style: TextButton.styleFrom(
-                            shape: const StadiumBorder(),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 4),
-                            minimumSize: const Size(0, 28),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            backgroundColor: preset.id == _preset.id
-                                ? theme.selectedSegment
-                                : null,
-                            foregroundColor: preset.id == _preset.id
-                                ? Colors.white
-                                : theme.muted,
-                            textStyle: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w500),
-                          ),
-                          child: Text(preset.label),
-                        )),
-                ])),
+          LuluSegmentedControl<String>(
+            options: [
+              for (final preset in QualityPreset.all)
+                LuluSegmentedOption(value: preset.id, label: preset.label),
+            ],
+            selected: _preset.id,
+            onSelected: (id) {
+              final next =
+                  QualityPreset.all.firstWhere((preset) => preset.id == id);
+              setState(() => _preset = next.withFps(_preset.fps));
+            },
           ),
           DecoratedBox(
             decoration: BoxDecoration(

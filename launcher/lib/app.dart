@@ -18,29 +18,55 @@ class LuluTheme {
       Theme.of(context).brightness == Brightness.dark ? _dark : _light;
 
   Color get background =>
-      isDark ? const Color(0xFF0D1117) : const Color(0xFFF6F8FA);
-  Color get sidebar => isDark ? const Color(0xFF0B0E14) : Colors.white;
+      isDark ? const Color(0xFF0D1117) : const Color(0xFFF2F2F7);
+  Color get sidebar =>
+      isDark ? const Color(0xFF0B0E14) : const Color(0xFFF8FAFD);
   Color get card => isDark ? const Color(0xFF161B22) : Colors.white;
+  Color get controlSurface =>
+      isDark ? const Color(0xFF1E2530) : const Color(0xFFEAEEF5);
   Color get border =>
-      isDark ? const Color(0xFF30363D) : const Color(0xFFE2E8F0);
+      isDark ? const Color(0xFF30363D) : const Color(0xFFE2E6EE);
   Color get hoverBorder =>
-      isDark ? const Color(0xFF4B5563) : const Color(0xFFCBD5E1);
+      isDark ? const Color(0xFF4B5563) : const Color(0xFF7E9FD1);
   Color get divider => isDark ? const Color(0xFF21262D) : border;
   Color get accent =>
-      isDark ? const Color(0xFF3B82F6) : const Color(0xFF2563EB);
+      isDark ? const Color(0xFF4C8BF5) : const Color(0xFF2E7ADB);
+  Color get accentDeep =>
+      isDark ? const Color(0xFF3564E3) : const Color(0xFF1F61C7);
   Color get online => const Color(0xFF22C55E);
-  Color get success => isDark ? online : const Color(0xFF15803D);
+  Color get success => isDark ? online : const Color(0xFF248A3D);
   Color get offline =>
-      isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8);
+      isDark ? const Color(0xFF64748B) : const Color(0xFF8E95A2);
   Color get warning =>
-      isDark ? const Color(0xFFF59E0B) : const Color(0xFF92400E);
-  Color get text => isDark ? const Color(0xFFF0F6FC) : const Color(0xFF0F172A);
-  Color get muted => isDark ? const Color(0xFF8B949E) : const Color(0xFF64748B);
+      isDark ? const Color(0xFFF59E0B) : const Color(0xFFB76A00);
+  Color get danger =>
+      isDark ? const Color(0xFFF87171) : const Color(0xFFD92D20);
+  Color get text => isDark ? const Color(0xFFF0F6FC) : const Color(0xFF1C1C1E);
+  Color get muted => isDark ? const Color(0xFF8B949E) : const Color(0xFF6E737D);
   Color get selected =>
-      isDark ? const Color(0xFF1A2941) : const Color(0xFFEAF2FF);
-  Color get selectedSegment => isDark ? const Color(0xFF2E4268) : accent;
-  Color get field => isDark ? background : const Color(0xFFF8FAFC);
+      isDark ? const Color(0xFF1A2941) : const Color(0xFFE5EFFC);
+  Color get selectedSegment => isDark ? const Color(0xFF2B5CA8) : accent;
+  Color get field => isDark ? background : const Color(0xFFEDF2F8);
   Color get menu => isDark ? const Color(0xFF1C2128) : card;
+  List<BoxShadow>? get cardShadow => isDark
+      ? null
+      : const [
+          BoxShadow(
+            color: Color(0x0D0F172A),
+            blurRadius: 14,
+            offset: Offset(0, 4),
+          ),
+        ];
+  List<Color> previewGradient({required bool online}) {
+    if (online) {
+      return isDark
+          ? const [Color(0xFF234D94), Color(0xFF163160)]
+          : const [Color(0xFF316AB7), Color(0xFF1E4E9B)];
+    }
+    return isDark
+        ? const [Color(0xFF262D38), Color(0xFF1A2029)]
+        : const [Color(0xFF6B778A), Color(0xFF4F596B)];
+  }
 
   static const mono = TextStyle(
     fontFamily: 'JetBrains Mono',
@@ -66,7 +92,7 @@ class LuluTheme {
       onSecondaryContainer: text,
       outline: border,
       outlineVariant: divider,
-      error: isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
+      error: danger,
       surfaceTint: Colors.transparent,
     );
     final theme = ThemeData(
@@ -74,12 +100,12 @@ class LuluTheme {
         colorScheme: scheme,
         fontFamily: 'Plus Jakarta Sans',
         fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei']);
-    final radius = BorderRadius.circular(8);
+    final radius = BorderRadius.circular(10);
     final fieldBorder = OutlineInputBorder(
         borderRadius: radius,
-        borderSide: BorderSide(color: isDark ? border : hoverBorder));
+        borderSide: BorderSide(color: isDark ? border : const Color(0xFFD5DCE6)));
     final buttonShape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(7));
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(9));
     return theme.copyWith(
       scaffoldBackgroundColor: background,
       textTheme: theme.textTheme.apply(bodyColor: text, displayColor: text),
@@ -97,7 +123,7 @@ class LuluTheme {
         margin: EdgeInsets.zero,
         elevation: 0,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: border)),
       ),
       filledButtonTheme: FilledButtonThemeData(

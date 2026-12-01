@@ -69,6 +69,126 @@ class LuluBadge extends StatelessWidget {
       );
 }
 
+class LuluStatusPill extends StatelessWidget {
+  const LuluStatusPill({
+    super.key,
+    required this.label,
+    required this.color,
+    this.dot = true,
+    this.glow = false,
+    this.icon,
+    this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final bool dot;
+  final bool glow;
+  final IconData? icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withOpacity(.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withOpacity(.24)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
+          ] else if (dot) ...[
+            LuluStatusDot(color: color, glow: glow, size: 7),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+        ]),
+      ),
+    );
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: content,
+      ),
+    );
+  }
+}
+
+class LuluSegmentedOption<T> {
+  const LuluSegmentedOption({required this.value, required this.label});
+
+  final T value;
+  final String label;
+}
+
+class LuluSegmentedControl<T> extends StatelessWidget {
+  const LuluSegmentedControl({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.enabled = true,
+  });
+
+  final List<LuluSegmentedOption<T>> options;
+  final T selected;
+  final ValueChanged<T> onSelected;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = LuluTheme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.controlSurface,
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: theme.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Wrap(spacing: 2, runSpacing: 2, children: [
+          for (final option in options)
+            Semantics(
+              selected: option.value == selected,
+              child: TextButton(
+                onPressed: enabled ? () => onSelected(option.value) : null,
+                style: TextButton.styleFrom(
+                  shape: const StadiumBorder(),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: option.value == selected
+                      ? theme.selectedSegment
+                      : Colors.transparent,
+                  foregroundColor:
+                      option.value == selected ? Colors.white : theme.muted,
+                  textStyle: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+                child: Text(option.label),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
 class LuluFormFrame extends StatelessWidget {
   const LuluFormFrame(
       {super.key,

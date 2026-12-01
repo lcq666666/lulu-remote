@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -15,6 +19,7 @@ class DeviceCard extends StatefulWidget {
       required this.status,
       this.responseTime,
       this.statusDetail,
+      this.previewFile,
       required this.connecting,
       required this.onConnect,
       this.connectLabel,
@@ -33,6 +38,7 @@ class DeviceCard extends StatefulWidget {
   final HostStatus? status;
   final Duration? responseTime;
   final String? statusDetail;
+  final File? previewFile;
   final bool connecting;
   final bool mobile;
   final bool busy;
@@ -152,6 +158,238 @@ class _DeviceCardState extends State<DeviceCard> {
     if (mounted && action != null) _runAction(action);
   }
 
+  Widget _buildMenuButton(
+      {required bool mobile,
+      required bool actions,
+      required bool busy,
+      required Color error}) {
+    final pillColor = Colors.black.withOpacity(.34);
+    if (mobile) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: pillColor,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: IconButton(
+          tooltip: '电脑操作',
+          color: Colors.white,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(6),
+          icon: const Icon(Icons.more_horiz, size: 19),
+          onPressed: actions && !busy ? _showActions : null,
+        ),
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: pillColor,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: PopupMenuButton<_DeviceAction>(
+        tooltip: '电脑操作',
+        enabled: actions && !busy,
+        padding: const EdgeInsets.all(6),
+        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        icon: const Icon(Icons.more_horiz, size: 18, color: Colors.white),
+        onSelected: _runAction,
+        itemBuilder: (_) => [
+          if (widget.onTransfer != null)
+            const PopupMenuItem(
+                value: _DeviceAction.transfer, child: Text('发送文件')),
+          if (widget.onEdit != null)
+            const PopupMenuItem(value: _DeviceAction.edit, child: Text('编辑')),
+          if (widget.onPower != null) ...[
+            const PopupMenuDivider(),
+            for (final action in PowerAction.values)
+              PopupMenuItem(
+                  value: _DeviceAction.values.byName(action.name),
+                  child: Text(action.label)),
+          ],
+          if (widget.onDelete != null)
+            PopupMenuItem(
+                value: _DeviceAction.delete,
+                child: Text('删除', style: TextStyle(color: error))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreviewBanner(
+    LuluTheme theme, {
+    required bool online,
+    required bool mobile,
+    required bool actions,
+    required bool busy,
+    required Color error,
+  }) {
+    final responseTime = widget.responseTime;
+    final statusDotColor = online
+        ? theme.online
+        : widget.status == HostStatus.unreachable
+            ? theme.warning
+            : const Color(0xFFCBD5E1);
+    final statusText = widget.status?.label ?? '尚未检查';
+    final gradient = theme.previewGradient(online: online);
+    final preview = widget.previewFile;
+
+    Widget placeholder() => DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: gradient,
+            ),
+          ),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.desktop_windows_rounded,
+                  size: mobile ? 26 : 28,
+                  color: Colors.white.withOpacity(.88),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Windows',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(.92),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: .3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final targetWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : (mobile ? 288.0 : 360.0);
+        final bannerHeight =
+            (targetWidth * 9 / 16).clamp(104.0, mobile ? 136.0 : 148.0);
+        return SizedBox(
+          height: bannerHeight,
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (preview != null)
+                Image.file(
+                  preview,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => placeholder(),
+                )
+              else
+                placeholder(),
+              // Subtle bottom/top scrim for crisp badge legibility.
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withOpacity(.24),
+                      Colors.transparent,
+                      Colors.black.withOpacity(.22),
+                    ],
+                    stops: const [0.0, 0.45, 1.0],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 10,
+                top: 10,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(.46),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      LuluStatusDot(
+                        color: statusDotColor,
+                        glow: online,
+                        size: 7,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        statusText,
+                        style: LuluTheme.mono.copyWith(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (online && responseTime != null) ...[
+                        Text(
+                          ' · ',
+                          style: TextStyle(
+                              color: Colors.white.withOpacity(.6),
+                              fontSize: 11),
+                        ),
+                        Tooltip(
+                          message: 'Sunshine 响应耗时（不含串流）',
+                          child: Text(
+                            '${responseTime.inMilliseconds} ms',
+                            style: LuluTheme.mono.copyWith(
+                              color: Colors.white.withOpacity(.9),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 8,
+                top: 8,
+                child: _buildMenuButton(
+                  mobile: mobile,
+                  actions: actions,
+                  busy: busy,
+                  error: error,
+                ),
+              ),
+              if (widget.device.group.isNotEmpty)
+                Positioned(
+                  left: 10,
+                  bottom: 8,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(.44),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      child: Text(
+                        widget.device.group,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = LuluTheme.of(context);
@@ -162,13 +400,8 @@ class _DeviceCardState extends State<DeviceCard> {
         widget.status == HostStatus.unreachable;
     final busy = widget.busy || widget.connecting || widget.waking;
     final canWake = widget.onWake != null && widget.status != null && !online;
-    final responseTime = widget.responseTime;
     final statusDetail = widget.statusDetail;
-    final statusColor = switch (widget.status) {
-      HostStatus.online => theme.success,
-      HostStatus.unreachable => theme.warning,
-      _ => theme.muted,
-    };
+
     final primary = FilledButton(
       onPressed: busy ? null : (canWake ? widget.onWake : widget.onConnect),
       style: FilledButton.styleFrom(
@@ -209,117 +442,103 @@ class _DeviceCardState extends State<DeviceCard> {
         widget.onEdit != null ||
         widget.onDelete != null ||
         widget.onAndroidHelp != null;
+
+    final radius = mobile ? 16.0 : 14.0;
     return MouseRegion(
       onEnter: mobile ? null : (_) => setState(() => _hovered = true),
       onExit: mobile ? null : (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: EdgeInsets.all(mobile ? 16 : 20),
         decoration: BoxDecoration(
           color: theme.card,
-          borderRadius: BorderRadius.circular(mobile ? 14 : 10),
+          borderRadius: BorderRadius.circular(radius),
           border: Border.all(
               color: _hovered && !mobile ? theme.hoverBorder : theme.border),
+          boxShadow: theme.cardShadow,
         ),
+        clipBehavior: Clip.antiAlias,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(
-                child: Text(widget.device.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+          _buildPreviewBanner(
+            theme,
+            online: online,
+            mobile: mobile,
+            actions: actions,
+            busy: busy,
+            error: error,
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+                mobile ? 14 : 16, 12, mobile ? 14 : 16, mobile ? 14 : 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      widget.device.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
                         color: offline ? theme.muted : null,
-                        fontSize: mobile ? 17 : 16,
-                        fontWeight: FontWeight.w600))),
-            if (mobile)
-              IconButton(
-                  tooltip: '电脑操作',
-                  icon: const Icon(Icons.more_vert, size: 20),
-                  onPressed: actions && !busy ? _showActions : null)
-            else
-              PopupMenuButton<_DeviceAction>(
-                tooltip: '电脑操作',
-                enabled: actions && !busy,
-                padding: const EdgeInsets.all(4),
-                icon: const Icon(Icons.more_horiz, size: 19),
-                onSelected: _runAction,
-                itemBuilder: (_) => [
-                  if (widget.onTransfer != null)
-                    const PopupMenuItem(
-                        value: _DeviceAction.transfer, child: Text('发送文件')),
-                  if (widget.onEdit != null)
-                    const PopupMenuItem(
-                        value: _DeviceAction.edit, child: Text('编辑')),
-                  if (widget.onPower != null) ...[
-                    const PopupMenuDivider(),
-                    for (final action in PowerAction.values)
-                      PopupMenuItem(
-                          value: _DeviceAction.values.byName(action.name),
-                          child: Text(action.label)),
+                        fontSize: mobile ? 16 : 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (widget.device.paired) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: '已配对',
+                      child: Icon(
+                        Icons.verified_outlined,
+                        size: 15,
+                        color: online ? theme.success : theme.muted,
+                      ),
+                    ),
                   ],
-                  if (widget.onDelete != null)
-                    PopupMenuItem(
-                        value: _DeviceAction.delete,
-                        child: Text('删除', style: TextStyle(color: error))),
+                ]),
+                const SizedBox(height: 4),
+                Text(
+                  _address,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: LuluTheme.mono
+                      .copyWith(color: theme.muted, fontSize: 12),
+                ),
+                if (statusDetail != null && statusDetail.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    statusDetail,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: theme.muted, fontSize: 12),
+                  ),
                 ],
-              ),
-          ]),
-          const SizedBox(height: 4),
-          Row(children: [
-            LuluStatusDot(
-                color: online
-                    ? theme.online
-                    : widget.status == HostStatus.unreachable
-                        ? theme.warning
-                        : theme.offline,
-                glow: online),
-            const SizedBox(width: 8),
-            Flexible(
-                child: Text(widget.status?.label ?? '尚未检查',
-                    style: LuluTheme.mono
-                        .copyWith(color: statusColor, fontSize: 13))),
-            if (online && responseTime != null) ...[
-              Text(' · ', style: TextStyle(color: theme.offline)),
-              Tooltip(
-                message: 'Sunshine 响应耗时（不含串流）',
-                child: Text('${responseTime.inMilliseconds} ms',
-                    style: LuluTheme.mono
-                        .copyWith(color: theme.muted, fontSize: 13)),
-              ),
-            ],
-          ]),
-          const SizedBox(height: 8),
-          Text(_address,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: LuluTheme.mono.copyWith(color: theme.muted, fontSize: 13)),
-          if (statusDetail != null && statusDetail.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(statusDetail,
-                style: TextStyle(color: theme.muted, fontSize: 12)),
-          ],
-          const SizedBox(height: 20),
-          if (!mobile && widget.onDisconnect != null)
-            Row(children: [
-              Expanded(child: primary),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: OutlinedButton(
-                onPressed: busy ? null : widget.onDisconnect,
-                style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 38),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                child: const Text('断开连接', textAlign: TextAlign.center),
-              )),
-            ])
-          else
-            primary,
-          if (canWake && !widget.waking)
-            TextButton(
-              onPressed: busy ? null : widget.onConnect,
-              child: const Text('直接尝试连接'),
+                const SizedBox(height: 14),
+                if (!mobile && widget.onDisconnect != null)
+                  Row(children: [
+                    Expanded(child: primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: OutlinedButton(
+                      onPressed: busy ? null : widget.onDisconnect,
+                      style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 38),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      child: const Text('断开连接', textAlign: TextAlign.center),
+                    )),
+                  ])
+                else
+                  primary,
+                if (canWake && !widget.waking)
+                  TextButton(
+                    onPressed: busy ? null : widget.onConnect,
+                    child: const Text('直接尝试连接'),
+                  ),
+              ],
             ),
+          ),
         ]),
       ),
     );
