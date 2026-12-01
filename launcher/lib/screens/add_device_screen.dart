@@ -37,6 +37,8 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
       TextEditingController(text: widget.device?.group);
   late final _nicknameController =
       TextEditingController(text: widget.device?.nickname);
+  late final _alternateAddressesController = TextEditingController(
+      text: widget.device?.alternateAddresses.join(', ') ?? '');
   late NetworkKind _network = widget.device?.network ?? NetworkKind.tailscale;
   String? _error;
 
@@ -98,6 +100,18 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    final alternateAddresses = <String>[];
+    for (final raw in _alternateAddressesController.text.split(RegExp(r'[,，\s]+'))) {
+      final candidate = raw.trim();
+      if (candidate.isEmpty || candidate == address) continue;
+      if (!RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9.-]*$').hasMatch(candidate)) {
+        setState(() => _error = '备用地址「$candidate」格式无效，请用逗号分隔多个 IP。');
+        return;
+      }
+      if (!alternateAddresses.contains(candidate)) {
+        alternateAddresses.add(candidate);
+      }
+    }
     final existing = widget.device;
     final sameHost = existing != null &&
         existing.meshAddress == address &&
@@ -120,6 +134,8 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
         wakeRelayAddress: relay.isEmpty ? null : relay,
         group: _groupController.text.trim(),
         nickname: _nicknameController.text.trim(),
+        alternateAddresses: alternateAddresses,
+        autoUnlockEnabled: existing?.autoUnlockEnabled ?? false,
         lastSeen: sameHost ? existing.lastSeen : null,
       ),
     );
@@ -136,6 +152,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
     _wakeRelayController.dispose();
     _groupController.dispose();
     _nicknameController.dispose();
+    _alternateAddressesController.dispose();
     super.dispose();
   }
 
@@ -219,6 +236,17 @@ class _AddDeviceScreenState extends State<AddDeviceScreen> {
                   : (value) {
                       if (value != null) setState(() => _network = value);
                     },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _alternateAddressesController,
+              enabled: !_saving,
+              autocorrect: false,
+              style: LuluTheme.mono,
+              decoration: const InputDecoration(
+                labelText: '备用私网地址（多网自动择优，逗号分隔，选填）',
+                hintText: '192.168.1.23, 100.64.0.8',
+              ),
             ),
             const SizedBox(height: 12),
             TextField(

@@ -189,7 +189,9 @@ class _PairingScreenState extends State<PairingScreen> {
     final target = '${device.meshAddress}:${device.sunshinePort}';
     final kind = NetworkKind.detect(device.meshAddress);
     Future<bool> missingNetwork() async {
-      if (!Platform.isWindows || kind == null) return false;
+      if (!Platform.isWindows || kind == null || kind == NetworkKind.lan) {
+        return false;
+      }
       if (kind == NetworkKind.tailscale) {
         final connected = await mesh.tailscaleConnected();
         if (connected != null) return !connected;

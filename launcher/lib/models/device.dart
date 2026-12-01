@@ -23,6 +23,8 @@ class Device {
     this.wakeRelayAddress,
     this.group = '',
     this.nickname = '',
+    this.alternateAddresses = const [],
+    this.autoUnlockEnabled = false,
   });
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
@@ -43,6 +45,11 @@ class Device {
         wakeRelayAddress: json['wakeRelayAddress'] as String?,
         group: (json['group'] as String? ?? '').trim(),
         nickname: (json['nickname'] as String? ?? '').trim(),
+        alternateAddresses: [
+          for (final item in (json['alternateAddresses'] as List? ?? const []))
+            if (item is String && item.trim().isNotEmpty) item.trim(),
+        ],
+        autoUnlockEnabled: json['autoUnlockEnabled'] as bool? ?? false,
         lastSeen: json['lastSeen'] == null
             ? null
             : DateTime.tryParse(json['lastSeen'] as String),
@@ -75,7 +82,28 @@ class Device {
   final String group;
   final String nickname;
 
+  /// Optional extra private addresses (e.g. LAN + Tailscale + ZeroTier +
+  /// NatPierce) probed automatically so the fastest reachable route wins.
+  final List<String> alternateAddresses;
+
+  /// Non-secret preference: whether to attempt a single automatic lock-screen
+  /// unlock using the encrypted credential in [SecureStore] when connecting.
+  final bool autoUnlockEnabled;
+
   String get displayName => nickname.isEmpty ? name : nickname;
+
+  /// Deduplicated candidate addresses ordered with primary first.
+  List<String> get candidateAddresses {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final raw in [meshAddress, ...alternateAddresses]) {
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        result.add(trimmed);
+      }
+    }
+    return result;
+  }
 
   bool paired;
   DateTime? lastSeen;
@@ -105,14 +133,26 @@ class Device {
         if (wakeRelayAddress != null) 'wakeRelayAddress': wakeRelayAddress,
         if (group.isNotEmpty) 'group': group,
         if (nickname.isNotEmpty) 'nickname': nickname,
+        if (alternateAddresses.isNotEmpty)
+          'alternateAddresses': alternateAddresses,
+        if (autoUnlockEnabled) 'autoUnlockEnabled': true,
         'lastSeen': lastSeen?.toIso8601String(),
       };
 
-  Device copyWith({bool? paired, int? appId, String? hostUuid}) => Device(
+  Device copyWith({
+    bool? paired,
+    int? appId,
+    String? hostUuid,
+    String? meshAddress,
+    NetworkKind? network,
+    List<String>? alternateAddresses,
+    bool? autoUnlockEnabled,
+  }) =>
+      Device(
         id: id,
         name: name,
-        meshAddress: meshAddress,
-        network: network,
+        meshAddress: meshAddress ?? this.meshAddress,
+        network: network ?? this.network,
         sunshinePort: sunshinePort,
         webPort: webPort,
         appName: appName,
@@ -124,6 +164,8 @@ class Device {
         wakeRelayAddress: wakeRelayAddress,
         group: group,
         nickname: nickname,
+        alternateAddresses: alternateAddresses ?? this.alternateAddresses,
+        autoUnlockEnabled: autoUnlockEnabled ?? this.autoUnlockEnabled,
       );
 }
 
@@ -137,6 +179,7 @@ Map<String, List<Device>> groupDevices(Iterable<Device> devices) {
 }
 
 enum NetworkKind {
+  lan,
   tailscale,
   zerotier,
   natpierce;
@@ -145,6 +188,8 @@ enum NetworkKind {
     final ip = InternetAddress.tryParse(host);
     if (ip == null || ip.type != InternetAddressType.IPv4) return null;
     final bytes = ip.rawAddress;
+    if (bytes[0] == 192 && bytes[1] == 168) return lan;
+    if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return lan;
     if (bytes[0] == 10) return natpierce;
     if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return tailscale;
     return null;
@@ -153,6 +198,7 @@ enum NetworkKind {
 
 extension NetworkKindLabel on NetworkKind {
   String get label => switch (this) {
+        NetworkKind.lan => '局域网',
         NetworkKind.tailscale => 'Tailscale',
         NetworkKind.zerotier => 'ZeroTier',
         NetworkKind.natpierce => '皎月连',
