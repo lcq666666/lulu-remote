@@ -8,13 +8,16 @@
 | 组件 | 钉住版本 | 发布日期 | 许可 | 源码 / 发布页 | 怎么进安装包 |
 |---|---|---|---|---|---|
 | LULU 启动器（Flutter） | 读取 `launcher/pubspec.yaml` | — | GPL-3.0-only | 本仓库 | CI 编译 `flutter build windows`，exe + DLL + data 直接装进安装包 |
-| LULU 配对组件 | 随启动器构建 | — | GPL-3.0-only | 本仓库 `pairing_worker/` | 以 Dart 包编进启动器：Windows 另附独立 EXE，Android 同一个 APK 内运行 |
+| LULU 配对组件 | 随启动器构建 | — | GPL-3.0-only | 本仓库 `pairing_worker/` | 以 Dart 包直接同进程编进 Windows 启动器与 Android 单 APK（已移除独立 `lulu_pairing_worker.exe` 与外部伴侣 APK） |
 | Moonlight Qt（Windows 控制端） | **v6.2.0** | 2026-10-04 | GPL-3.0 | https://github.com/moonlight-stream/moonlight-qt/releases/tag/v6.2.0 | CI 下载后**随包分发**：`vendor/moonlight` 中的可直接运行版；无法启动时，LULU 会尝试运行随包的 `MoonlightSetup-6.2.0.exe` |
 | Sunshine（Windows 被控端） | **v2026.914.233613** | 2026-09-14 | GPL-3.0 | https://github.com/LizardByte/Sunshine/releases/tag/v2026.914.233613（仓库已改名 SunshineStream/Sunshine，同一 release） | CI 下载后**随包分发**：`installer/vendor/Sunshine-Windows-AMD64-installer.msi`，在 LULU 开启远程控制时按需安装 |
+| `moonlight-common-c`（Android 内置串流内核） | commit `ff760406` | — | GPL-3.0 | https://github.com/moonlight-stream/moonlight-common-c | CI 通过 CMake 从官方源码静态编入 Android 单 APK 的 `liblulu_stream.so`（含 `enet` / `nanors` 子模块） |
+| `mbedTLS`（Android 内置加密库） | **3.6.2** | 2024-10 | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.2 | CI 下载官方预生成源码包并静态编入 `liblulu_stream.so` |
+| `libopus`（Android 内置编解码器） | **v1.5.2** | 2024-04 | BSD-3-Clause | https://github.com/xiph/opus/releases/tag/v1.5.2 | CI 从官方源码静态编入 `liblulu_stream.so`（同时用于串流音频解码与麦克风直连上行编码） |
 | Tailscale（Windows 组网） | **1.104.7** | 2026-11-12 | BSD-3-Clause（开源客户端/守护进程）；官方 Windows 图形客户端是独立产品 | https://tailscale.com/download/windows；源码 https://github.com/tailscale/tailscale | **不随包分发，安装时从官网下载**：`https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi`，下载完校验 SHA-256 再装 |
-| Moonlight Android（手机控制端） | v12.2（`com.limelight`） | 2026-09 | GPL-3.0 | https://github.com/moonlight-stream/moonlight-android | 不进 APK；LULU 首次打开一键跳转 Play 商店安装 |
-| Tailscale Android（手机组网） | 最新稳定版（`com.tailscale.ipn`） | — | BSD-3-Clause（客户端） | https://tailscale.com/download/android | 不进 APK；LULU 首次打开一键跳转 Play 商店安装 |
-| ZeroTier（备选组网，未钉版本） | 不钉版本，备选 | — | 客户端 BSL-1.1（以随包文件为准） | https://www.zerotier.com/download/ | 备选，不进安装包；需要时用户手动装 |
+| Tailscale Android（手机组网） | 最新稳定版（`com.tailscale.ipn`） | — | BSD-3-Clause（客户端） | https://tailscale.com/download/android | 不进 APK；需要跨网组网时由用户在商店或官网安装 |
+| ZeroTier / 皎月连（备选组网） | 不钉版本，备选 | — | ZeroTier 客户端 BSL-1.1；皎月连为专有软件 | https://www.zerotier.com/download/ | 备选，不进安装包；需要时用户手动安装 |
+| VB-Cable 虚拟声卡（可选麦克风直连） | 用户按需安装 | — | Donationware（VB-Audio 专有许可） | https://vb-audio.com/Cable/ | **不随包分发**；仅在启用「麦克风直连」时由被控端提示用户前往官网安装 |
 | Inno Setup（只用于做安装包） | 6.x（CI 装最新 6.x） | — | Inno Setup License（免费） | https://jrsoftware.org/isinfo.php | 只在 CI 里用，不进安装包 |
 | Flutter（只用于编译） | 3.22+ stable | — | BSD-3-Clause | https://flutter.dev | 只在 CI 里用，不进安装包 |
 

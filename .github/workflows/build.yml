@@ -342,26 +342,25 @@ jobs:
             dist/LULU-Remote-Source.zip
             dist/windows-installers/vendor/MANIFEST.md
           body: |
-            ### 在线激活
+            ### LULU Remote（强哥远程）v0.4 更新亮点
 
-            官方构建首次联网激活需要作者发放的一次性密钥。激活后，已激活设备仍可离线启动。LULU 使用 GPL-3.0-only，任何人都可以从源码编译去掉激活检查的版本。对应源码随发布附件提供。
-            作者在激活服务器上运行 `lulu-auth-*-windows-x64.exe init` 初始化，运行 `serve --listen 组网IP:8765` 启动服务。使用 `lulu-keygen-*-windows-x64.exe keys generate --count 20 --note 实验室` 生成密钥。部署与备份见 `server/README.md`。
+            - **Android 真·单 APK 内置串流引擎**：已内置 `moonlight-common-c` + `mbedTLS 3.6.2` + `libopus 1.5.2` + `MediaCodec` 零拷贝硬解 + `AudioTrack` 低延迟音频与同进程配对，**不再需要额外安装 Moonlight Android 或独立配对伴侣 APK**（旧版独立配对组件可在安装后卸载）。系统性修复蓝牙键盘、5 键鼠标、触控板、滚轮、手写笔与悬浮球 13 项移动端交互问题，并支持蓝牙/USB Xbox/PS/Switch 手柄直通。
+            - **UU 级全场景远程控制体验**：支持 4 档清晰度预设（720p/1080p/1440p/4K）与自定义码率/帧率/编码器会话内热切、四网（局域网 / Tailscale / ZeroTier / 皎月连）多候选地址最低 RTT 自动择优、观看模式（Watch-Only）、16 组跨端自定义组合键、按设备硬件加密保存锁屏密码单次防锁号自动解锁与断开自动锁屏闭环。
+            - **TCP 47995 私网主机控制面升级**：支持自适应分辨率与多显示器切换（断开自动还原 + VDD 识别）、防窥隐私屏双向联动、受控双向剪贴板（默认关闭）、CPU/RAM/GPU 硬件遥测、`Ctrl+Alt+Del`（SAS）、WOL 有线 MAC 自动采集与开机自动连入、双栏双向文件浏览与传输队列、以及基于 `libopus` 的低延迟麦克风直连（主机可选配合 VB-Cable 虚拟声卡）。
+            - **Windows 端升级**：统一同进程配对（已移除独立 `lulu_pairing_worker.exe`），16:9 视觉设备卡片与分组筛选，新增串流顶部居中不抢焦点的悬浮协作胶囊条，在 Moonlight Qt 原生高刷画面之上无缝操作防窥、自适应分辨率、双栏文件、剪贴板、SAS 与一键锁屏。
 
-            ### Windows 连接修复
+            ### Windows 安装说明
 
-            - 直接从 LULU 的设备卡进入桌面。首次配对会用已保存的地址打开 Moonlight 的 PIN 窗口，无需到 Moonlight 首页重新添加或输入地址。
-            - LULU 先检查随包和系统安装的 Moonlight 是否能运行，必要时在应用内准备组件。设备卡显示连接端口或组网相关的错误原因。
-            - F01 提供被控端串流隐私屏和本机预览。F02 提供远程结束后自动锁屏开关，已通过双机验收。
+            两台电脑都可以用 `LULU-Remote-Setup-*.exe` 覆盖同类型安装（安装前请先从系统托盘退出正在运行的 LULU）。用 `LULU-Host-Setup-*.exe` 部署专用被控主机时，会配置登录后自动运行托盘。便携版 `LULU-Remote-Portable-*.zip` 需解压整个文件夹后再运行 `lulu_remote.exe`。
 
-            两台电脑都可以用 `LULU-Remote-Setup-*.exe` 覆盖同类型安装。安装前先从托盘退出正在运行的 LULU。用 `LULU-Host-Setup-*.exe` 部署专用主机时，会配置登录后自动运行托盘。便携 ZIP 需解压整个文件夹，再打开 `lulu_remote.exe`。
+            被控电脑在「让别人连接我」中开启远程控制并配置本机管理账号；控制电脑在 LULU 点已保存设备的连接按钮，首次连接在被控电脑的 LULU 托盘提示或 Sunshine 管理页确认 PIN 即可。
 
-            被控电脑在「让别人连接我」中开启远程控制并配置本机管理账号。控制电脑在 LULU 点已保存设备的连接按钮。首次连接时，在被控电脑的 LULU 托盘提示或 Sunshine 管理页确认 PIN。
+            ### 在线激活与 GPL-3.0-only 开源说明
 
-            ### Android
+            官方构建首次联网激活需要作者发放的一次性密钥；激活后已激活设备仍可离线启动。LULU 整项目采用 **GPL-3.0-only** 开源许可，任何人都可以从随 Release 附带的 `LULU-Remote-Source.zip` 自行编译去掉激活检查的版本。
+            作者在激活服务器上运行 `lulu-auth-*-windows-x64.exe init` 初始化，运行 `serve --listen 组网IP:8765` 启动服务，使用 `lulu-keygen-*-windows-x64.exe keys generate --count 20 --note 实验室` 生成密钥（详见 `server/README.md`）。
 
-            安装唯一的 `LULU-Remote-release.apk`（已内置 Moonlight 串流内核、硬件解码与改良外设键鼠交互，无需再安装外部 Moonlight 或独立配对伴侣 APK；旧版独立配对组件可在安装后卸载）。
-
-            组件版本、校验值和许可信息见 `MANIFEST.md`。
+            组件版本、SHA-256 校验值和完整第三方许可信息见 `MANIFEST.md` 与 `release/THIRD-PARTY.md`。
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-beta.') || contains(github.ref_name, '-rc.') }}
