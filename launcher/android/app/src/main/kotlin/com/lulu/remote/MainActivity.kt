@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.VpnService
 import com.lulu.remote.mesh.LuluMeshIpcClient
+import com.lulu.remote.stream.LanSunshineDiscovery
 import com.lulu.remote.stream.MoonlightBridge
 import com.lulu.remote.stream.StreamActivity
 import io.flutter.embedding.android.FlutterActivity
@@ -128,6 +129,12 @@ class MainActivity : FlutterActivity() {
                             ""
                         }
                         result.success(params)
+                    }
+                    "discoverLanHosts" -> {
+                        val timeoutMs = (call.argument<Int>("timeoutMs") ?: 850).toLong()
+                        LanSunshineDiscovery.discover(this, timeoutMs) { hosts ->
+                            result.success(hosts)
+                        }
                     }
                     "launchBuiltInStream" -> {
                         if (pendingStreamResult != null) {

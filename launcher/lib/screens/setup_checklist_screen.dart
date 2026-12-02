@@ -8,6 +8,7 @@ import '../app.dart';
 import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/host_setup_service.dart';
+import '../services/proxy_bypass_helper.dart';
 import '../widgets/builtin_mesh_card.dart';
 import '../widgets/lulu_ui.dart';
 
@@ -56,6 +57,7 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
   bool _checking = false;
   String? _checkError;
   String? _installResult;
+  List<String> _proxyTunAdapters = const [];
 
   @override
   void initState() {
@@ -83,7 +85,15 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
     });
     try {
       final checks = await _service.runChecks();
-      if (mounted) setState(() => _checks = checks);
+      final tunAdapters = Platform.isWindows
+          ? await ProxyBypassHelper.detectActiveWindowsTunAdapters()
+          : const <String>[];
+      if (mounted) {
+        setState(() {
+          _checks = checks;
+          _proxyTunAdapters = tunAdapters;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _checkError = '检测未完成，请重新检测。');
     } finally {
@@ -233,6 +243,60 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                         child: Text(_installResult!)),
                   ],
                 ])),
+            if (Platform.isWindows && _proxyTunAdapters.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: theme.warning.withOpacity(.5)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.speed_outlined,
+                              size: 18, color: theme.warning),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              '检测到代理 TUN 网卡可能拖慢远程延迟',
+                              style: TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '发现活跃虚拟网卡：${_proxyTunAdapters.join('、')}。默认 TUN 会劫持 Tailscale UDP 打洞导致 300–2000ms 高延迟，可将下方防劫持脚本粘贴到 Clash Verge 全局扩展脚本中（不改动任何代理节点）。',
+                        style: TextStyle(fontSize: 12.5, color: theme.muted),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(
+                            text: ProxyBypassHelper
+                                .generateClashVergeExtensionScript(),
+                          ));
+                          if (context.mounted) {
+                            showLuluSnack(
+                              context,
+                              '已复制 Clash Verge 防劫持扩展脚本。',
+                              success: true,
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.copy_outlined, size: 16),
+                        label: const Text('复制 Clash Verge 防劫持脚本'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (widget.preferences != null) ...[
               const SizedBox(height: 16),
               widget.preferences!,

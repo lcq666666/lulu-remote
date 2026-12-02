@@ -10,6 +10,7 @@ import '../models/device.dart';
 import '../models/quality_preset.dart';
 import '../models/remote_shortcut.dart';
 import '../services/adaptive_resolution_planner.dart';
+import '../services/adaptive_stream_profile.dart';
 import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/device_catalog_presenter.dart';
@@ -18,6 +19,7 @@ import '../services/endpoint_selector.dart';
 import '../services/file_transfer_host.dart';
 import '../services/file_transfer_service.dart';
 import '../services/host_control_service.dart';
+import '../services/lan_discovery_service.dart';
 import '../services/mesh_auto_wake_coordinator.dart';
 import '../services/mesh_status_service.dart';
 import '../services/moonlight_launcher.dart';
@@ -82,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _deviceStore = DeviceStore();
   final _mesh = MeshStatusService();
   final _meshWake = MeshAutoWakeCoordinator();
+  final _lanDiscovery = LanDiscoveryService();
   final _launcher = MoonlightLauncher();
   final _secureStore = SecureStore();
   final _previewStore = RemotePreviewStore.instance;
@@ -356,11 +359,22 @@ class _HomeScreenState extends State<HomeScreen> {
           return;
         }
       }
-      if (device.candidateAddresses.length > 1) {
-        if (mounted) setState(() => _connectStage = '正在探测最快线路…');
-        final selected = await _endpointSelector.selectBest(device);
+      if (Platform.isAndroid &&
+          !targetDevice.candidateAddresses
+              .any((addr) => NetworkKind.detect(addr) == NetworkKind.lan)) {
+        final discovered = await _lanDiscovery.discover(timeoutMs: 650);
+        if (discovered.isNotEmpty) {
+          targetDevice = LanDiscoveryService.mergeDiscoveredCandidates(
+            targetDevice,
+            discovered,
+          );
+        }
+      }
+      if (targetDevice.candidateAddresses.length > 1) {
+        if (mounted) setState(() => _connectStage = '正在探测最快直连线路…');
+        final selected = await _endpointSelector.selectBest(targetDevice);
         if (selected != null) {
-          targetDevice = selected.applyTo(device);
+          targetDevice = selected.applyTo(targetDevice);
         }
       }
       if (!mounted) return;
@@ -416,6 +430,7 @@ class _HomeScreenState extends State<HomeScreen> {
     var activeOverrideAppId = overrideAppId;
     var activeOverrideAppName = overrideAppName;
     var consecutiveAutoReconnects = 0;
+    var manualPresetOverride = false;
     while (mounted) {
       if (consecutiveAutoReconnects > 0) {
         final wake = await _meshWake.ensureReadyFor(
@@ -430,17 +445,56 @@ class _HomeScreenState extends State<HomeScreen> {
           return;
         }
       }
-      final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
+      final prepFuture = Future.wait<Object?>([
+        _launcher.getBuiltInLaunchQueryParameters(),
+        _secureStore.readUnlockSecret(activeDevice.id),
+        _secureStore.readPowerCode(activeDevice.id),
+      ]);
+      final prep = await prepFuture;
+      final extraQuery = (prep[0] as String?) ?? '';
+      final unlockSecret = prep[1] as String?;
+      final rawPowerCode = prep[2] as String?;
+      final controlCode =
+          rawPowerCode != null && validTransferCode(rawPowerCode)
+              ? rawPowerCode
+              : null;
+
+      // Probe optional 47995 lock state in parallel with Sunshine handshake (strict 600ms cap)
+      final lockStateFuture = controlCode == null
+          ? Future<bool>.value(false)
+          : _sessionControl
+              .fetchLockState(
+                Uri.http('${activeDevice.meshAddress}:$fileTransferPort'),
+                controlCode,
+              )
+              .timeout(const Duration(milliseconds: 600))
+              .then((s) => s.locked == true)
+              .catchError((_) => false);
+
       final session = await _sunshineSessions.startOrResume(
         device: activeDevice,
         preset: _preset,
         extraQueryParameters: extraQuery,
         overrideAppId: activeOverrideAppId,
         overrideAppName: activeOverrideAppName,
+        fastDirectTls: activeDevice.paired,
+        adaptPreset: (rtt) {
+          final decision = AdaptiveStreamProfile.adapt(
+            preferred: _preset,
+            measuredRtt: rtt,
+            forcePreferred: manualPresetOverride,
+          );
+          return (preset: decision.effectivePreset, note: decision.reason);
+        },
         onStage: (stage) {
           if (mounted) setState(() => _connectStage = stage);
         },
       );
+      if (!mounted) return;
+      if (session.adaptationNote case final note?) {
+        _snack(note);
+      }
+      final hostLocked = await lockStateFuture;
       if (!mounted) return;
       final now = DateTime.now();
       final updated = activeDevice.copyWith(
@@ -448,7 +502,7 @@ class _HomeScreenState extends State<HomeScreen> {
         appId: activeOverrideAppId == null ? session.appId : activeDevice.appId,
         lastConnectedAt: now,
       );
-      await _deviceStore.updateDevice(updated);
+      unawaited(_deviceStore.updateDevice(updated));
       activeDevice = updated;
       if (mounted) {
         setState(() => _devices = [
@@ -456,25 +510,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (saved.id == updated.id) updated else saved,
             ]);
       }
-      final unlockSecret = await _secureStore.readUnlockSecret(activeDevice.id);
-      final rawPowerCode = await _secureStore.readPowerCode(activeDevice.id);
-      final controlCode =
-          rawPowerCode != null && validTransferCode(rawPowerCode)
-              ? rawPowerCode
-              : null;
-      var hostLocked = false;
-      if (controlCode != null) {
-        try {
-          final state = await _sessionControl.fetchLockState(
-            Uri.http('${activeDevice.meshAddress}:$fileTransferPort'),
-            controlCode,
-          );
-          hostLocked = state.locked == true;
-        } on Exception {
-          // Host 47995 control plane is optional; never block streaming.
-        }
-      }
-      if (!mounted) return;
 
       final previewPath =
           _savePreviews ? _previewStore.previewPathFor(activeDevice.id) : null;
@@ -526,6 +561,7 @@ class _HomeScreenState extends State<HomeScreen> {
           await Future<void>.delayed(const Duration(milliseconds: 800));
         } else {
           consecutiveAutoReconnects = 0;
+          manualPresetOverride = true;
           activeViewOnly = false;
         }
         continue;

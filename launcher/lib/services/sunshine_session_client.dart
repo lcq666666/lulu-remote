@@ -38,6 +38,8 @@ class SunshineStreamSession {
     required this.riKeyId,
     required this.preset,
     required this.resumed,
+    this.handshakeRtt,
+    this.adaptationNote,
   });
 
   final Device device;
@@ -51,6 +53,8 @@ class SunshineStreamSession {
   final int riKeyId;
   final QualityPreset preset;
   final bool resumed;
+  final Duration? handshakeRtt;
+  final String? adaptationNote;
 
   Map<String, Object?> toNativeArgs({
     required bool savePreview,
@@ -131,6 +135,8 @@ class SunshineSessionClient {
     int? overrideAppId,
     String? overrideAppName,
     void Function(String stage)? onStage,
+    bool fastDirectTls = false,
+    ({QualityPreset preset, String? note}) Function(Duration rtt)? adaptPreset,
     XmlFetcher? plainFetcherOverride,
     XmlFetcher? tlsFetcherOverride,
     Duration retryDelay = const Duration(milliseconds: 450),
@@ -173,32 +179,62 @@ class SunshineSessionClient {
             return _getXml(tlsClient!, uri);
           });
 
-      // 1. Probe plaintext /serverinfo for HttpsPort first (with 1 automatic retry
-      //    for Tailscale DERP / mobile network cold-start blips).
+      // 1 & 2. Fast-path: when fastDirectTls is enabled, go straight to mutual-TLS
+      //        /serverinfo on sunshinePort - 5, eliminating a full plaintext RTT
+      //        (300-600ms saved on DERP relays). Automatically falls back to
+      //        plaintext /serverinfo if a host uses a non-default HttpsPort.
       onStage?.call('正在探测主机信息…');
-      final plainInfo = await _withTransientRetry(
-        () => plainGet(
-          Uri.parse('${device.nvhttpBase}/serverinfo')
-              .replace(queryParameters: {'uniqueid': uniqueId}),
-        ),
-        retryDelay: retryDelay,
-      );
-      final httpsPort =
-          int.tryParse(_xmlText(plainInfo, 'HttpsPort') ?? '') ??
-              (device.sunshinePort - 5);
+      var httpsPort = device.sunshinePort - 5;
+      XmlDocument? tlsInfo;
+      final rttWatch = Stopwatch()..start();
 
-      // 2. Fetch authenticated /serverinfo over mutual TLS (with 1 transient retry).
-      final infoUri = Uri(
-        scheme: 'https',
-        host: device.meshAddress,
-        port: httpsPort,
-        path: '/serverinfo',
-        queryParameters: {'uniqueid': uniqueId},
-      );
-      final tlsInfo = await _withTransientRetry(
-        () => tlsGet(infoUri),
-        retryDelay: retryDelay,
-      );
+      if (fastDirectTls) {
+        try {
+          tlsInfo = await tlsGet(
+            Uri(
+              scheme: 'https',
+              host: device.meshAddress,
+              port: httpsPort,
+              path: '/serverinfo',
+              queryParameters: {'uniqueid': uniqueId},
+            ),
+          );
+          rttWatch.stop();
+        } on Object {
+          tlsInfo = null;
+        }
+      }
+
+      if (tlsInfo == null) {
+        rttWatch.reset();
+        rttWatch.start();
+        final plainInfo = await _withTransientRetry(
+          () => plainGet(
+            Uri.parse('${device.nvhttpBase}/serverinfo')
+                .replace(queryParameters: {'uniqueid': uniqueId}),
+          ),
+          retryDelay: retryDelay,
+        );
+        rttWatch.stop();
+        httpsPort =
+            int.tryParse(_xmlText(plainInfo, 'HttpsPort') ?? '') ?? httpsPort;
+
+        final infoUri = Uri(
+          scheme: 'https',
+          host: device.meshAddress,
+          port: httpsPort,
+          path: '/serverinfo',
+          queryParameters: {'uniqueid': uniqueId},
+        );
+        tlsInfo = await _withTransientRetry(
+          () => tlsGet(infoUri),
+          retryDelay: retryDelay,
+        );
+      }
+      final measuredRtt = rttWatch.elapsed;
+      final adapted = adaptPreset?.call(measuredRtt);
+      final effectivePreset = adapted?.preset ?? preset;
+      final adaptationNote = adapted?.note;
       final pairStatus = _xmlText(tlsInfo, 'PairStatus');
       if (pairStatus != '1') {
         throw const SunshineSessionException(
@@ -258,7 +294,7 @@ class SunshineSessionClient {
       final queryParams = <String, String>{
         'uniqueid': uniqueId,
         'appid': '$appId',
-        'mode': '${preset.width}x${preset.height}x${preset.fps}',
+        'mode': '${effectivePreset.width}x${effectivePreset.height}x${effectivePreset.fps}',
         'additionalStates': '1',
         'sops': '0',
         'rikey': riKeyHex,
@@ -329,8 +365,10 @@ class SunshineSessionClient {
         httpsPort: httpsPort,
         riKeyHex: riKeyHex,
         riKeyId: riKeyId,
-        preset: preset,
+        preset: effectivePreset,
         resumed: resuming,
+        handshakeRtt: measuredRtt,
+        adaptationNote: adaptationNote,
       );
     } on SunshineSessionException {
       rethrow;

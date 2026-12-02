@@ -321,4 +321,51 @@ void main() {
     expect(session.appId, 102030);
     expect(stages, isNotEmpty);
   });
+
+  test('fastDirectTls skips plaintext /serverinfo and applies adaptPreset from live RTT',
+      () async {
+    var plainCalls = 0;
+    final tlsPaths = <String>[];
+    final pairedDevice = device.copyWith(paired: true, appId: 881448767);
+    final client = SunshineSessionClient(random: Random(31));
+
+    final session = await client.startOrResume(
+      device: pairedDevice,
+      preset: QualityPreset.office1080,
+      fastDirectTls: true,
+      adaptPreset: (_) => (
+        preset: QualityPreset.smooth720.withBitrate(2500),
+        note: 'low-congestion',
+      ),
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async {
+        plainCalls++;
+        return XmlDocument.parse(
+            '<root status_code="200"><HttpsPort>47984</HttpsPort></root>');
+      },
+      tlsFetcherOverride: (uri) async {
+        tlsPaths.add(uri.path);
+        if (uri.path == '/serverinfo') {
+          return XmlDocument.parse(
+            '<root status_code="200">'
+            '<PairStatus>1</PairStatus>'
+            '<appversion>7.1.431.-1</appversion>'
+            '<currentgame>0</currentgame>'
+            '</root>',
+          );
+        }
+        expect(uri.queryParameters['mode'], '1280x720x60');
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
+          '</root>',
+        );
+      },
+    );
+
+    expect(plainCalls, 0);
+    expect(tlsPaths, ['/serverinfo', '/launch']);
+    expect(session.preset.bitrateKbps, 2500);
+    expect(session.adaptationNote, 'low-congestion');
+  });
 }
