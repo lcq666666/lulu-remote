@@ -15,11 +15,15 @@ void main() {
   test('Android checks verify built-in Moonlight stream engine and mesh without Play Store requirement',
       () async {
     var meshConnected = false;
+    var easyTierConnected = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'androidConnectionApps');
       expect(call.arguments, isNull);
       return {
         'builtinStream': true,
+        'builtinEasyTier': true,
+        'builtinEasyTierConnected': easyTierConnected,
+        'builtinEasyTierIp': easyTierConnected ? '10.126.126.2' : '',
         'builtinMesh': true,
         'builtinMeshConnected': meshConnected,
         'builtinMeshIp': meshConnected ? '100.64.0.8' : '',
@@ -30,7 +34,7 @@ void main() {
     });
 
     final before = await service.runAndroidChecks();
-    expect(before.length, 3);
+    expect(before.length, 4);
     expect(before[0].ok, isTrue);
     expect(before[0].optional, isFalse);
     expect(before[0].detail, contains('无需额外安装外部 Moonlight'));
@@ -38,30 +42,36 @@ void main() {
 
     expect(before[1].ok, isTrue);
     expect(before[1].optional, isTrue);
-    expect(before[1].detail, contains('无需应用商店'));
+    expect(before[1].detail, contains('EasyTier'));
+
+    expect(before[2].ok, isTrue);
+    expect(before[2].optional, isTrue);
+    expect(before[2].detail, contains('无需应用商店'));
 
     // External overlay apps are strictly optional and use direct browser download URLs (not market://).
-    expect(before[2].ok, isFalse);
-    expect(before[2].optional, isTrue);
-    expect(before[2].fixUrl?.scheme, 'https');
+    expect(before[3].ok, isFalse);
+    expect(before[3].optional, isTrue);
+    expect(before[3].fixUrl?.scheme, 'https');
 
+    easyTierConnected = true;
     meshConnected = true;
     final after = await service.runAndroidChecks();
-    expect(after[1].detail, contains('100.64.0.8'));
+    expect(after[1].detail, contains('10.126.126.2'));
+    expect(after[2].detail, contains('100.64.0.8'));
   });
 
   test('Android checks report unknown gracefully when native handler is missing or fails',
       () async {
     expect(
       (await service.runAndroidChecks()).map((c) => c.ok),
-      [null, null, null],
+      [null, null, null, null],
     );
     messenger.setMockMethodCallHandler(channel, (_) async {
       throw PlatformException(code: 'probe_failed');
     });
     expect(
       (await service.runAndroidChecks()).map((c) => c.ok),
-      [null, null, null],
+      [null, null, null, null],
     );
   });
 
@@ -71,6 +81,7 @@ void main() {
       channel,
       (_) async => {
         'builtinStream': true,
+        'builtinEasyTier': true,
         'builtinMesh': true,
         'tailscale': false,
         'zerotier': true,
@@ -78,8 +89,8 @@ void main() {
       },
     );
     final rows = await service.runAndroidChecks();
-    expect(rows[2].ok, isTrue);
-    expect(rows[2].detail, contains('ZeroTier'));
-    expect(rows[2].detail, contains('皎月连'));
+    expect(rows[3].ok, isTrue);
+    expect(rows[3].detail, contains('ZeroTier'));
+    expect(rows[3].detail, contains('皎月连'));
   });
 }
