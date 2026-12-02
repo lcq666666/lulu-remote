@@ -318,7 +318,7 @@ jobs:
             export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
             export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
             export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-            (cd "$et_dir" && cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -o "$cache_dir" build --release -p easytier-android-jni)
+            (cd "$et_dir" && rustup target add aarch64-linux-android armv7-linux-androideabi && cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -o "$cache_dir" build --release -p easytier-android-jni)
           fi
           mkdir -p "$dst_dir/arm64-v8a" "$dst_dir/armeabi-v7a"
           cp -f "$cache_dir/arm64-v8a/libeasytier_android_jni.so" "$dst_dir/arm64-v8a/"
