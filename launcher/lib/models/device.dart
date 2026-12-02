@@ -200,6 +200,7 @@ Map<String, List<Device>> groupDevices(Iterable<Device> devices) {
 
 enum NetworkKind {
   lan,
+  easytier,
   tailscale,
   zerotier,
   natpierce;
@@ -210,6 +211,7 @@ enum NetworkKind {
     final bytes = ip.rawAddress;
     if (bytes[0] == 192 && bytes[1] == 168) return lan;
     if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return lan;
+    if (bytes[0] == 10 && bytes[1] == 126) return easytier;
     if (bytes[0] == 10) return natpierce;
     if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return tailscale;
     return null;
@@ -219,6 +221,7 @@ enum NetworkKind {
 extension NetworkKindLabel on NetworkKind {
   String get label => switch (this) {
         NetworkKind.lan => '局域网',
+        NetworkKind.easytier => 'EasyTier 极速直连',
         NetworkKind.tailscale => 'Tailscale',
         NetworkKind.zerotier => 'ZeroTier',
         NetworkKind.natpierce => '皎月连',

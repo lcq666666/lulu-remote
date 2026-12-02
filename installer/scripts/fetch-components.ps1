@@ -24,6 +24,8 @@ param(
     [string]$OutputDir = "$PSScriptRoot\..\vendor",
     [string]$MoonlightVersion = "6.2.0",
     [string]$SunshineVersion = "2026.914.233613",
+    [string]$EasyTierVersion = "2.6.4",
+    [string]$EasyTierSha256 = "27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84",
     # Keep in sync with installer/VERSIONS.md. If Tailscale ever
     # publishes a different file for 1.104.7, this check fails loudly.
     [string]$TailscaleVersion = "1.104.7",
@@ -126,13 +128,47 @@ $manifest += "- SHA-256: $sunshineSha"
 $manifest += '- License: GPL-3.0 — https://github.com/LizardByte/Sunshine'
 $manifest += ''
 
-# --- LICENSE texts (required for GPL redistribution — fail if missing) ---
+# --- EasyTier (bundled, LGPL-3.0) ---
+$easyTierZip = Join-Path $VendorDir "easytier-windows-x86_64-v$EasyTierVersion.zip"
+$easyTierAsset = Get-ReleaseAsset `
+    -Repo 'EasyTier/EasyTier' `
+    -Tag "v$EasyTierVersion" `
+    -Pattern "easytier-windows-x86_64-v$EasyTierVersion.zip" `
+    -OutFile $easyTierZip
+$easyTierSha = Get-Sha256 $easyTierZip
+if ($easyTierSha -ne $EasyTierSha256.ToLower()) {
+    throw "EasyTier SHA-256 mismatch! Expected $EasyTierSha256, got $easyTierSha."
+}
+$easyTierStage = Join-Path $VendorDir '_easytier_stage'
+if (Test-Path $easyTierStage) { Remove-Item $easyTierStage -Recurse -Force }
+Expand-Archive -LiteralPath $easyTierZip -DestinationPath $easyTierStage -Force
+$easyTierDir = Join-Path $VendorDir 'easytier'
+if (Test-Path $easyTierDir) { Remove-Item $easyTierDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $easyTierDir | Out-Null
+foreach ($bin in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll')) {
+    $found = @(Get-ChildItem -LiteralPath $easyTierStage -Filter $bin -File -Recurse)
+    if ($found.Count -lt 1) { throw "Missing $bin inside EasyTier archive." }
+    Copy-Item -LiteralPath $found[0].FullName -Destination (Join-Path $easyTierDir $bin) -Force
+}
+Remove-Item $easyTierStage -Recurse -Force
+Remove-Item $easyTierZip -Force
+$manifest += '## EasyTier'
+$manifest += "- Version: v$EasyTierVersion"
+$manifest += "- Release asset: $($easyTierAsset.name)"
+$manifest += "- Download URL: $($easyTierAsset.browser_download_url)"
+$manifest += "- SHA-256: $easyTierSha"
+$manifest += '- License: LGPL-3.0 — https://github.com/EasyTier/EasyTier'
+$manifest += ''
+
+# --- LICENSE texts (required for GPL/LGPL redistribution — fail if missing) ---
 Write-Host 'Downloading LICENSE files ...'
 Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/moonlight-stream/moonlight-qt/master/LICENSE' `
     -OutFile (Join-Path $LicensesDir 'Moonlight-LICENSE')
 Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/LizardByte/Sunshine/master/LICENSE' `
     -OutFile (Join-Path $LicensesDir 'Sunshine-LICENSE')
-foreach ($f in @('Moonlight-LICENSE', 'Sunshine-LICENSE')) {
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/EasyTier/EasyTier/v$EasyTierVersion/LICENSE" `
+    -OutFile (Join-Path $LicensesDir 'EasyTier-LICENSE')
+foreach ($f in @('Moonlight-LICENSE', 'Sunshine-LICENSE', 'EasyTier-LICENSE')) {
     $p = Join-Path $LicensesDir $f
     if (-not (Test-Path $p) -or (Get-Item $p).Length -lt 1000) {
         throw "LICENSE download failed or suspiciously small: $p"
@@ -141,8 +177,10 @@ foreach ($f in @('Moonlight-LICENSE', 'Sunshine-LICENSE')) {
 $manifest += '## License texts shipped in the installers'
 $manifest += '- licenses/Moonlight-LICENSE (GPL-3.0, from moonlight-qt master)'
 $manifest += '- licenses/Sunshine-LICENSE (GPL-3.0, from Sunshine master)'
+$manifest += "- licenses/EasyTier-LICENSE (LGPL-3.0, from EasyTier v$EasyTierVersion)"
 $manifest += '- installer/licenses/MOONLIGHT-SOURCE-OFFER.txt'
 $manifest += '- installer/licenses/SUNSHINE-SOURCE-OFFER.txt'
+$manifest += '- installer/licenses/EASYTIER-SOURCE-OFFER.txt'
 $manifest += ''
 
 # --- Tailscale (NOT bundled — verify only, then delete) ---

@@ -50,6 +50,7 @@ Source: "..\scripts\prepare-host.ps1"; DestDir: "{app}\vendor"; Flags: ignorever
 ; Sunshine installer, bundled (downloaded by fetch-components.ps1).
 ; Kept under {app}\vendor\ so it can be re-run by hand if needed.
 Source: "..\vendor\Sunshine-Windows-AMD64-installer.msi"; DestDir: "{app}\vendor"; Flags: ignoreversion
+Source: "..\vendor\easytier\*"; DestDir: "{app}\vendor\easytier"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Tailscale download script (runs at install time, downloads from Tailscale).
 Source: "..\scripts\install-tailscale.ps1"; DestDir: "{app}\vendor"; Flags: ignoreversion
 ; Host finalize script (firewall + start Sunshine).
@@ -57,6 +58,7 @@ Source: "finalize-host.ps1"; DestDir: "{app}\vendor"; Flags: ignoreversion
 ; Third-party licences + source offers (GPL compliance).
 Source: "..\vendor\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
 Source: "..\licenses\SUNSHINE-SOURCE-OFFER.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\licenses\EASYTIER-SOURCE-OFFER.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\licenses\TAILSCALE-NOTICE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\vendor\MANIFEST.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 

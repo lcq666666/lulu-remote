@@ -105,6 +105,7 @@ void main() {
 
       const secretKeys = [
         'unlock_secret',
+        'easytier_secret',
         'sunshine_password',
         'client_key_pem',
         'client_key_json',
@@ -172,12 +173,22 @@ void main() {
         reason:
             'LuluMeshVpnService must remain non-exported, isolated in :mesh, and protected by BIND_VPN_SERVICE',
       );
+      expect(
+        RegExp(
+          r'<service[^>]*android:name="\.mesh\.LuluEasyTierVpnService"[^>]*android:exported="false"[^>]*android:process=":easytier"[^>]*android:permission="android\.permission\.BIND_VPN_SERVICE"',
+          dotAll: true,
+        ).hasMatch(xml),
+        isTrue,
+        reason:
+            'LuluEasyTierVpnService must remain non-exported, isolated in :easytier, and protected by BIND_VPN_SERVICE',
+      );
       final proguard = File('android/app/proguard-rules.pro');
       expect(proguard.existsSync(), isTrue);
       final rules = proguard.readAsStringSync();
       expect(rules, contains('com.lulu.remote.stream.MoonlightBridge'));
       expect(rules, contains('libtailscale.**'));
       expect(rules, contains('go.**'));
+      expect(rules, contains('com.easytier.jni.**'));
     });
 
     test('pubspec.yaml version conforms to CI installer and release schema',

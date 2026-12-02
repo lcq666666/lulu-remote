@@ -93,6 +93,16 @@ class SecureStore {
   Future<void> deleteUnlockSecret(String deviceId) =>
       _storage.delete(key: _key('unlock_secret', deviceId));
 
+  // --- Built-in EasyTier room secret ---
+  // Stored strictly in OS Keystore / DPAPI; never written to SharedPreferences,
+  // device JSON, or logs.
+  Future<String?> readEasyTierSecret() =>
+      _storage.read(key: _key('easytier_secret'));
+  Future<void> writeEasyTierSecret(String value) =>
+      _storage.write(key: _key('easytier_secret'), value: value);
+  Future<void> deleteEasyTierSecret() =>
+      _storage.delete(key: _key('easytier_secret'));
+
   Future<void> deleteDeviceSecrets(String deviceId) async {
     for (final name in [
       'server_cert_hex',

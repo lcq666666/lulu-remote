@@ -16,3 +16,6 @@
 -keep class com.lulu.remote.mesh.** { *; }
 -dontwarn go.**
 -dontwarn libtailscale.**
+
+# Built-in EasyTier v2.6.4 Rust JNI bridge (libeasytier_android_jni.so)
+-keep class com.easytier.jni.** { *; }

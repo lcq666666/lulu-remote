@@ -31,11 +31,15 @@ class MeshStatusService {
       final name = interface.name.toLowerCase();
       for (final ip in interface.addresses) {
         final network = switch (name) {
+          _ when name.contains('easytier') || name.startsWith('et_') =>
+            NetworkKind.easytier,
           _ when name.contains('tailscale') => NetworkKind.tailscale,
           _ when name.contains('natpierce') || name.contains('皎月') =>
             NetworkKind.natpierce,
           _ when name.contains('zerotier') => NetworkKind.zerotier,
-          _ => null,
+          _ => NetworkKind.detect(ip.address) == NetworkKind.easytier
+              ? NetworkKind.easytier
+              : null,
         };
         addresses[ip.address] = LocalAddress(ip.address, network);
       }

@@ -1,0 +1,23 @@
+EasyTier — source code offer (LGPL-3.0)
+
+This package ships unmodified binaries/libraries built from EasyTier,
+which is free software licensed under the GNU Lesser General Public License
+version 3 (LGPL-3.0).
+
+  Component: EasyTier (peer-to-peer & relay overlay mesh engine)
+  Version shipped: v2.6.4
+  License: LGPL-3.0
+  Copyright: EasyTier contributors
+  Source code: https://github.com/EasyTier/EasyTier
+  Release page: https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4
+  Full license text: shipped in this installer's licenses\ folder
+  (file: EasyTier-LICENSE), downloaded from the official repository
+  at build time.
+
+The complete corresponding source code for the exact version shipped
+is available at the release page above. No modifications were made to
+the EasyTier source code by LULU Remote.
+
+If you received this package without the license text, or the release
+page above is unavailable, the LGPL-3.0 license text is also available
+at https://www.gnu.org/licenses/lgpl-3.0.txt

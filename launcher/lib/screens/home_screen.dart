@@ -11,6 +11,7 @@ import '../models/quality_preset.dart';
 import '../models/remote_shortcut.dart';
 import '../services/adaptive_resolution_planner.dart';
 import '../services/adaptive_stream_profile.dart';
+import '../services/builtin_easytier_service.dart';
 import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/device_catalog_presenter.dart';
@@ -814,6 +815,33 @@ class _HomeScreenState extends State<HomeScreen> {
     _selectTab(_HomeTab.connect);
   }
 
+  Future<void> _addEasyTierPeer(BuiltInEasyTierPeer peer) async {
+    if (_saving) return;
+    final alreadyExists = _devices.any(
+      (d) =>
+          d.meshAddress == peer.ip || d.alternateAddresses.contains(peer.ip),
+    );
+    if (alreadyExists) {
+      _snack('设备 ${peer.displayName}（${peer.ip}）已在列表中。');
+      _selectTab(_HomeTab.connect);
+      return;
+    }
+    final newDevice = Device(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: peer.displayName,
+      meshAddress: peer.ip,
+      network: NetworkKind.easytier,
+    );
+    await _saveDeviceChange(() => _deviceStore.save([..._devices, newDevice]));
+    if (!mounted) return;
+    showLuluSnack(
+      context,
+      '已添加 EasyTier 设备 ${peer.displayName}（${peer.ip}），点击卡片即可配对连接。',
+      success: true,
+    );
+    _selectTab(_HomeTab.connect);
+  }
+
   Future<void> _openPairing(Device device) async {
     if (_saving || _connectingId != null) return;
     final updated = await _openDeviceForm(
@@ -1106,6 +1134,7 @@ class _HomeScreenState extends State<HomeScreen> {
             showTitle: wide,
             preferences: _preferences(windows),
             onAddMeshPeer: Platform.isAndroid ? _addMeshPeer : null,
+            onAddEasyTierPeer: _addEasyTierPeer,
           ),
       };
       const mobileTabs = [

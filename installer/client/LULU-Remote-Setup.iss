@@ -56,6 +56,7 @@ Source: "..\..\launcher\build\windows\x64\runner\Release\*"; DestDir: "{app}"; F
 ; Kept under {app}\vendor\ so the first-run wizard can re-run it.
 Source: "..\vendor\MoonlightSetup-6.2.0.exe"; DestDir: "{app}\vendor"; Flags: ignoreversion
 Source: "..\vendor\moonlight\*"; DestDir: "{app}\vendor\moonlight"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\vendor\easytier\*"; DestDir: "{app}\vendor\easytier"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\vendor\Sunshine-Windows-AMD64-installer.msi"; DestDir: "{app}\vendor"; Flags: ignoreversion
 Source: "..\scripts\prepare-host.ps1"; DestDir: "{app}\vendor"; Flags: ignoreversion
 ; Tailscale download script (runs at install time, downloads from Tailscale).
@@ -64,6 +65,7 @@ Source: "..\scripts\install-tailscale.ps1"; DestDir: "{app}\vendor"; Flags: igno
 Source: "..\vendor\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
 Source: "..\licenses\MOONLIGHT-SOURCE-OFFER.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\licenses\SUNSHINE-SOURCE-OFFER.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\licenses\EASYTIER-SOURCE-OFFER.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\licenses\TAILSCALE-NOTICE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\vendor\MANIFEST.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 

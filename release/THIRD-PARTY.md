@@ -11,6 +11,7 @@
 |---|---|---|---|---|---|
 | Moonlight Qt | GPL-3.0 | v6.2.0 | 见构建产物 `vendor/MANIFEST.md` | https://github.com/moonlight-stream/moonlight-qt | CI 下载后**随客户端安装包/便携包分发**；LICENSE 全文 + 源码说明随包置于 `licenses\` |
 | Sunshine | GPL-3.0 | v2026.914.233613 | 见构建产物 `vendor/MANIFEST.md` | https://github.com/LizardByte/Sunshine | CI 下载后**随安装包分发**；LICENSE 全文 + 源码说明随包置于 `licenses\` |
+| EasyTier（Windows 极速直连组网） | LGPL-3.0 | v2.6.4 | `27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84` | https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4 | CI 校验 SHA-256 后**随安装包与便携包分发**至 `vendor\easytier\`；LICENSE 全文 + 源码说明随包置于 `licenses\` |
 | Tailscale Windows 客户端 | BSD-3-Clause（开源守护进程/CLI；官方 GUI 为独立产品） | 1.104.7 | `676b5b32fdd1aeaee90d8e8f38e222635b216fbdfbf877bf01cb1d7cda330ec5`（安装时重新校验，不一致即中止） | https://github.com/tailscale/tailscale；https://tailscale.com/download/windows | **不随包分发**；安装脚本从 `pkgs.tailscale.com` 下载官方 MSI 并校验 SHA-256 |
 | ZeroTier / 皎月连（可选组网） | ZeroTier 客户端 BSL-1.1；皎月连为专有软件 | 不钉版本 | — | https://www.zerotier.com/download/ | **不随包分发**；需要时由用户自行安装 |
 | VB-Cable Virtual Audio Device（可选麦克风直连） | Donationware（VB-Audio 专有许可） | 用户按需安装 | — | https://vb-audio.com/Cable/ | **不随包分发**；仅在启用「麦克风直连」时由主机界面提示用户前往官网自行安装 |
@@ -25,6 +26,7 @@
 | `mbedTLS` | Apache-2.0 OR GPL-2.0-or-later | `3.6.2`（官方预生成发布 tarball） | https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.2 | `moonlight-common-c` 底层 AES-GCM / TLS 加密后端 |
 | `libopus` | BSD-3-Clause | `v1.5.2` | https://github.com/xiph/opus/releases/tag/v1.5.2 | 串流音频解码 + M5.2 麦克风直连 48 kHz 语音上行编码 |
 | `tailscale/tailscale-android`（`libtailscale`） | BSD-3-Clause | `fefc322cbc26d728dfa0b909115267b2721c5889` | https://github.com/tailscale/tailscale-android | Android 单 APK 内置 Tailscale / Headscale 私有组网内核（经 `gomobile bind` 编译为 `libtailscale.aar`，配合 `VpnService` 按应用分流） |
+| `EasyTier/EasyTier`（`easytier-android-jni`） | LGPL-3.0 | `v2.6.4` | https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4 | Android 单 APK 内置 EasyTier 极速直连/国内中继组网内核（经 `cargo-ndk` 编译为 `libeasytier_android_jni.so`，配合独立 `:easytier` 进程与子网分流 `VpnService`） |
 
 ## 3. 字体与构建期工具
 

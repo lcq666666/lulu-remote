@@ -463,7 +463,9 @@ static bool is_direct_lan_ipv4(const char* addr) {
     unsigned int a = 0, b = 0, c = 0, d = 0;
     if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return false;
     if (a == 192 && b == 168) return true;
-    if (a == 10) return true;
+    // Exclude EasyTier's default virtual overlay subnet (10.126.x.x, MTU 1360)
+    // so Moonlight uses 1024B packets and remote FEC pacing over the tunnel.
+    if (a == 10 && b != 126) return true;
     if (a == 172 && b >= 16 && b <= 31) return true;
     return false;
 }

@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.net.VpnService
+import com.lulu.remote.mesh.LuluEasyTierIpcClient
 import com.lulu.remote.mesh.LuluMeshIpcClient
 import com.lulu.remote.stream.LanSunshineDiscovery
 import com.lulu.remote.stream.MoonlightBridge
@@ -18,17 +19,28 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_BUILTIN_STREAM = 47991
         private const val REQ_VPN_PREPARE = 47992
+        private const val REQ_EASYTIER_VPN_PREPARE = 47993
     }
 
     private val channel = "lulu.remote/launch"
     private val meshChannel = "lulu.remote/mesh"
+    private val easyTierChannel = "lulu.remote/easytier"
     private var pendingStreamResult: MethodChannel.Result? = null
     private var pendingVpnConnect: PendingVpnConnect? = null
+    private var pendingEasyTierConnect: PendingEasyTierConnect? = null
 
     private data class PendingVpnConnect(
         val controlUrl: String,
         val authKey: String,
         val hostname: String,
+        val result: MethodChannel.Result,
+    )
+
+    private data class PendingEasyTierConnect(
+        val networkName: String,
+        val networkSecret: String,
+        val hostname: String,
+        val customPeers: List<String>,
         val result: MethodChannel.Result,
     )
 
@@ -100,9 +112,7 @@ class MainActivity : FlutterActivity() {
                             @Suppress("DEPRECATION")
                             startActivityForResult(prepareIntent, REQ_VPN_PREPARE)
                         } else {
-                            LuluMeshIpcClient.connect(this, controlUrl, authKey, hostname) { map ->
-                                result.success(map)
-                            }
+                            connectTailscaleMutuallyExclusive(controlUrl, authKey, hostname, result)
                         }
                     }
                     "disconnect" -> {
@@ -112,6 +122,84 @@ class MainActivity : FlutterActivity() {
                     }
                     "logout" -> {
                         LuluMeshIpcClient.logout(this) { map ->
+                            result.success(map)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, easyTierChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "status" -> {
+                        LuluEasyTierIpcClient.status(this) { map ->
+                            result.success(map)
+                        }
+                    }
+                    "connect" -> {
+                        val networkName = call.argument<String>("networkName") ?: ""
+                        val networkSecret = call.argument<String>("networkSecret") ?: ""
+                        val hostname = call.argument<String>("hostname") ?: ""
+                        val customPeers = (call.argument<List<*>>("customPeers") ?: emptyList<Any>())
+                            .mapNotNull { it?.toString() }
+                        if (!LuluEasyTierIpcClient.isPackaged(this)) {
+                            result.success(
+                                mapOf(
+                                    "available" to false,
+                                    "running" to false,
+                                    "vpnActive" to false,
+                                    "error" to "当前安装包未内置 EasyTier 组网内核。",
+                                ),
+                            )
+                            return@setMethodCallHandler
+                        }
+                        val prepareIntent = try {
+                            VpnService.prepare(this)
+                        } catch (t: Throwable) {
+                            result.success(
+                                mapOf(
+                                    "available" to true,
+                                    "running" to false,
+                                    "vpnActive" to false,
+                                    "error" to (t.message ?: "无法申请系统 VPN 权限。"),
+                                ),
+                            )
+                            return@setMethodCallHandler
+                        }
+                        if (prepareIntent != null) {
+                            if (pendingEasyTierConnect != null) {
+                                result.success(
+                                    mapOf(
+                                        "available" to true,
+                                        "running" to false,
+                                        "vpnActive" to false,
+                                        "error" to "正在等待系统 VPN 授权确认。",
+                                    ),
+                                )
+                                return@setMethodCallHandler
+                            }
+                            pendingEasyTierConnect = PendingEasyTierConnect(
+                                networkName,
+                                networkSecret,
+                                hostname,
+                                customPeers,
+                                result,
+                            )
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(prepareIntent, REQ_EASYTIER_VPN_PREPARE)
+                        } else {
+                            connectEasyTierMutuallyExclusive(
+                                networkName,
+                                networkSecret,
+                                hostname,
+                                customPeers,
+                                result,
+                            )
+                        }
+                    }
+                    "disconnect" -> {
+                        LuluEasyTierIpcClient.disconnect(this) { map ->
                             result.success(map)
                         }
                     }
@@ -181,6 +269,9 @@ class MainActivity : FlutterActivity() {
                             "builtinMesh" to LuluMeshIpcClient.isPackaged(),
                             "builtinMeshConnected" to LuluMeshIpcClient.isConnectedCached(),
                             "builtinMeshIp" to LuluMeshIpcClient.selfIpCached(),
+                            "builtinEasyTier" to LuluEasyTierIpcClient.isPackaged(this),
+                            "builtinEasyTierConnected" to LuluEasyTierIpcClient.isConnectedCached(),
+                            "builtinEasyTierIp" to LuluEasyTierIpcClient.selfIpCached(),
                             "tailscale" to (packageManager.getLaunchIntentForPackage("com.tailscale.ipn") != null),
                             "zerotier" to (packageManager.getLaunchIntentForPackage("com.zerotier.one") != null),
                             "natpierce" to (packageManager.getLaunchIntentForPackage("com.natpierce.natpierce") != null),
@@ -213,19 +304,42 @@ class MainActivity : FlutterActivity() {
             pendingVpnConnect = null
             if (pending != null) {
                 if (resultCode == Activity.RESULT_OK) {
-                    LuluMeshIpcClient.connect(
-                        this,
+                    connectTailscaleMutuallyExclusive(
                         pending.controlUrl,
                         pending.authKey,
                         pending.hostname,
-                    ) { map ->
-                        pending.result.success(map)
-                    }
+                        pending.result,
+                    )
                 } else {
                     pending.result.success(
                         mapOf(
                             "available" to true,
                             "backendState" to "Stopped",
+                            "vpnActive" to false,
+                            "error" to "已取消系统 VPN 授权。跨网连接需同意建立 VPN 隧道；同局域网无需开启。",
+                        ),
+                    )
+                }
+            }
+            return
+        }
+        if (requestCode == REQ_EASYTIER_VPN_PREPARE) {
+            val pending = pendingEasyTierConnect
+            pendingEasyTierConnect = null
+            if (pending != null) {
+                if (resultCode == Activity.RESULT_OK) {
+                    connectEasyTierMutuallyExclusive(
+                        pending.networkName,
+                        pending.networkSecret,
+                        pending.hostname,
+                        pending.customPeers,
+                        pending.result,
+                    )
+                } else {
+                    pending.result.success(
+                        mapOf(
+                            "available" to true,
+                            "running" to false,
                             "vpnActive" to false,
                             "error" to "已取消系统 VPN 授权。跨网连接需同意建立 VPN 隧道；同局域网无需开启。",
                         ),
@@ -259,6 +373,49 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun connectTailscaleMutuallyExclusive(
+        controlUrl: String,
+        authKey: String,
+        hostname: String,
+        result: MethodChannel.Result,
+    ) {
+        val launchTailscale = {
+            LuluMeshIpcClient.connect(this, controlUrl, authKey, hostname) { map ->
+                result.success(map)
+            }
+        }
+        if (LuluEasyTierIpcClient.isConnectedCached()) {
+            LuluEasyTierIpcClient.disconnect(this) { launchTailscale() }
+        } else {
+            launchTailscale()
+        }
+    }
+
+    private fun connectEasyTierMutuallyExclusive(
+        networkName: String,
+        networkSecret: String,
+        hostname: String,
+        customPeers: List<String>,
+        result: MethodChannel.Result,
+    ) {
+        val launchEasyTier = {
+            LuluEasyTierIpcClient.connect(
+                this,
+                networkName,
+                networkSecret,
+                hostname,
+                customPeers,
+            ) { map ->
+                result.success(map)
+            }
+        }
+        if (LuluMeshIpcClient.isConnectedCached()) {
+            LuluMeshIpcClient.disconnect(this) { launchEasyTier() }
+        } else {
+            launchEasyTier()
+        }
     }
 
     private fun launchShortcut(uuid: String, appName: String, appId: Int?): Boolean {

@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
+import '../services/builtin_easytier_service.dart';
 import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
 import '../services/host_setup_service.dart';
 import '../services/proxy_bypass_helper.dart';
+import '../widgets/builtin_easytier_card.dart';
 import '../widgets/builtin_mesh_card.dart';
 import '../widgets/lulu_ui.dart';
 
@@ -37,12 +39,14 @@ class SetupChecklistScreen extends StatefulWidget {
     this.showTitle = true,
     this.preferences,
     this.onAddMeshPeer,
+    this.onAddEasyTierPeer,
   });
 
   final bool embedded;
   final bool showTitle;
   final Widget? preferences;
   final Future<void> Function(BuiltInMeshPeer peer)? onAddMeshPeer;
+  final Future<void> Function(BuiltInEasyTierPeer peer)? onAddEasyTierPeer;
 
   @override
   State<SetupChecklistScreen> createState() => _SetupChecklistScreenState();
@@ -160,6 +164,11 @@ class _SetupChecklistScreenState extends State<SetupChecklistScreen>
                 subtitle: Text('激活仅用于管理官方版本。项目采用 GPL-3.0-only，'
                     '任何人都可以用源码编译去掉激活检查的版本。'),
               ),
+            ),
+            const SizedBox(height: 16),
+            BuiltInEasyTierCard(
+              onAddPeer: widget.onAddEasyTierPeer,
+              onStatusChanged: (_) => unawaited(_run()),
             ),
             if (android) ...[
               const SizedBox(height: 16),

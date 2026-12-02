@@ -76,6 +76,11 @@ class HostSetupService {
     final meshConnected =
         apps?['builtinMeshConnected'] == true;
     final meshIp = (apps?['builtinMeshIp'] as String? ?? '').trim();
+    final builtinEasyTier = apps?['builtinEasyTier'] is bool
+        ? apps!['builtinEasyTier'] as bool
+        : null;
+    final easyTierConnected = apps?['builtinEasyTierConnected'] == true;
+    final easyTierIp = (apps?['builtinEasyTierIp'] as String? ?? '').trim();
     final externalTailscale =
         apps?['tailscale'] is bool ? apps!['tailscale'] as bool : null;
     final externalZeroTier =
@@ -100,6 +105,20 @@ class HostSetupService {
           true => '已内置 moonlight-common-c 硬件解码与低延迟音频内核，无需额外安装外部 Moonlight。',
           false => '内置原生引擎加载失败，请重新安装官方单 APK。',
           null => '暂时无法检测内置串流引擎状态。',
+        },
+        fixUrl: null,
+      ),
+      SetupCheck(
+        title: '内置极速直连（EasyTier 国内 P2P / 中继）',
+        ok: builtinEasyTier,
+        optional: true,
+        detail: switch (builtinEasyTier) {
+          true when easyTierConnected && easyTierIp.isNotEmpty =>
+            'EasyTier 极速组网已上线（本机虚拟 IP $easyTierIp），可直接低延迟跨网连接。',
+          true =>
+            '已内置 EasyTier v2.6.4 引擎，支持 IPv6 与对称 NAT 打洞。请在上方填写与电脑一致的房间名称和密码开启。',
+          false => '当前构建未包含 EasyTier 内核。',
+          null => '暂时无法检测 EasyTier 内核状态。',
         },
         fixUrl: null,
       ),

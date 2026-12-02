@@ -15,6 +15,7 @@
 | `mbedTLS`（Android 内置加密库） | **3.6.2** | 2024-10 | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.2 | CI 下载官方预生成源码包并静态编入 `liblulu_stream.so` |
 | `libopus`（Android 内置编解码器） | **v1.5.2** | 2024-04 | BSD-3-Clause | https://github.com/xiph/opus/releases/tag/v1.5.2 | CI 从官方源码静态编入 `liblulu_stream.so`（同时用于串流音频解码与麦克风直连上行编码） |
 | `tailscale/tailscale-android`（`libtailscale` Android 内置组网内核） | commit `fefc322c` | 2026-12 | BSD-3-Clause | https://github.com/tailscale/tailscale-android | CI 通过 `gomobile bind` 编译为 `libtailscale.aar` 并打入 Android 单 APK，支持免应用商店直连 Tailscale / Headscale |
+| EasyTier（Windows + Android 内置极速直连组网） | **v2.6.4** | 2026-04 | LGPL-3.0 | https://github.com/EasyTier/EasyTier/releases/tag/v2.6.4 | Windows：CI 下载 `easytier-windows-x86_64-v2.6.4.zip` 校验 SHA-256 后随包放入 `vendor/easytier/`；Android：CI 通过 `cargo-ndk` 从 `v2.6.4` 源码编译 `libeasytier_android_jni.so` 打入单 APK |
 | Tailscale（Windows 组网） | **1.104.7** | 2026-11-12 | BSD-3-Clause（开源客户端/守护进程）；官方 Windows 图形客户端是独立产品 | https://tailscale.com/download/windows；源码 https://github.com/tailscale/tailscale | **不随包分发，安装时从官网下载**：`https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi`，下载完校验 SHA-256 再装 |
 | Tailscale Android（手机组网） | 最新稳定版（`com.tailscale.ipn`） | — | BSD-3-Clause（客户端） | https://tailscale.com/download/android | 不进 APK；需要跨网组网时由用户在商店或官网安装 |
 | ZeroTier / 皎月连（备选组网） | 不钉版本，备选 | — | ZeroTier 客户端 BSL-1.1；皎月连为专有软件 | https://www.zerotier.com/download/ | 备选，不进安装包；需要时用户手动安装 |
@@ -27,6 +28,7 @@
 | 文件 | SHA-256 | 来源 |
 |---|---|---|
 | `tailscale-setup-1.104.7-amd64.msi` | `676b5b32fdd1aeaee90d8e8f38e222635b216fbdfbf877bf01cb1d7cda330ec5` | winget 清单里的官方 MSI 校验值（二次来源）。**安装脚本和 CI 取包脚本都会重新算一遍，不一致就停下不装**，以官网文件为准 |
+| `easytier-windows-x86_64-v2.6.4.zip` | `27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84` | GitHub Official Release `EasyTier/EasyTier` `v2.6.4`（CI 与 `scripts/start-windows-easytier.ps1` 强制校验） |
 | `MoonlightSetup-6.2.0.exe` | 待构建时填 | CI 下载后算出，写进 `installer/vendor/MANIFEST.md` |
 | `Sunshine-Windows-AMD64-installer.msi` | 由构建记录 | CI 对照官方 release 校验后写进 `installer/vendor/MANIFEST.md` |
 
