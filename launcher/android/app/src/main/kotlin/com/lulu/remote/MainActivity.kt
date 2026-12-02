@@ -159,6 +159,7 @@ class MainActivity : FlutterActivity() {
                             putExtra(StreamActivity.EXTRA_HOST_LOCKED, call.argument<Boolean>("hostLocked") ?: false)
                             putExtra(StreamActivity.EXTRA_CAN_LOCK_HOST, call.argument<Boolean>("canLockHost") ?: false)
                             putExtra(StreamActivity.EXTRA_CONTROL_CODE, call.argument<String>("controlCode"))
+                            putExtra(StreamActivity.EXTRA_AUTO_RECONNECT_ATTEMPT, call.argument<Int>("autoReconnectAttempt") ?: 0)
                         }
                         pendingStreamResult = result
                         @Suppress("DEPRECATION")
@@ -235,6 +236,7 @@ class MainActivity : FlutterActivity() {
                 val reconnectPresetId = data?.getStringExtra(StreamActivity.RESULT_EXTRA_RECONNECT_PRESET_ID)
                 val reconnectCodec = data?.getStringExtra(StreamActivity.RESULT_EXTRA_RECONNECT_CODEC)
                 val lockHostOnExit = data?.getBooleanExtra(StreamActivity.RESULT_EXTRA_LOCK_HOST_ON_EXIT, false) ?: false
+                val autoReconnect = data?.getBooleanExtra(StreamActivity.RESULT_EXTRA_AUTO_RECONNECT, false) ?: false
                 callback.success(
                     mapOf(
                         "ok" to (resultCode == Activity.RESULT_OK && error == null),
@@ -243,6 +245,7 @@ class MainActivity : FlutterActivity() {
                         "reconnectPresetId" to reconnectPresetId,
                         "reconnectCodec" to reconnectCodec,
                         "lockHostOnExit" to lockHostOnExit,
+                        "autoReconnect" to autoReconnect,
                     ),
                 )
             }

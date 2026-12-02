@@ -67,12 +67,14 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         const val EXTRA_HOST_LOCKED = "hostLocked"
         const val EXTRA_CAN_LOCK_HOST = "canLockHost"
         const val EXTRA_CONTROL_CODE = "controlCode"
+        const val EXTRA_AUTO_RECONNECT_ATTEMPT = "autoReconnectAttempt"
 
         const val RESULT_EXTRA_ERROR = "error"
         const val RESULT_EXTRA_PREVIEW_SAVED = "previewSaved"
         const val RESULT_EXTRA_RECONNECT_PRESET_ID = "reconnectPresetId"
         const val RESULT_EXTRA_RECONNECT_CODEC = "reconnectCodec"
         const val RESULT_EXTRA_LOCK_HOST_ON_EXIT = "lockHostOnExit"
+        const val RESULT_EXTRA_AUTO_RECONNECT = "autoReconnect"
         private const val REQ_MIC_PERMISSION = 47992
     }
 
@@ -120,6 +122,14 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     private val trafficTracker = SessionTrafficTracker()
     private var rightDockInsetPx = 0
     private var connectionErrorText: String? = null
+    private var autoReconnectAttempt = 0
+    private var quickUnlockBannerVisible = false
+    private val hideQuickUnlockRunnable = Runnable {
+        if (quickUnlockBannerVisible) {
+            quickUnlockBannerVisible = false
+            pushControlsState(MoonlightBridge.getStats())
+        }
+    }
 
     private val gamepadMapper = GamepadMapper { packet ->
         MoonlightBridge.nativeSendControllerEvent(
@@ -170,6 +180,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         autoUnlock = intent.getBooleanExtra(EXTRA_AUTO_UNLOCK, false)
         hostLocked = intent.getBooleanExtra(EXTRA_HOST_LOCKED, false)
         canLockHost = intent.getBooleanExtra(EXTRA_CAN_LOCK_HOST, false)
+        autoReconnectAttempt = intent.getIntExtra(EXTRA_AUTO_RECONNECT_ATTEMPT, 0)
         val controlCode = intent.getStringExtra(EXTRA_CONTROL_CODE).orEmpty()
         val hostAddr = intent.getStringExtra(EXTRA_ADDRESS).orEmpty()
         if (controlCode.isNotEmpty() && hostAddr.isNotEmpty()) {
@@ -365,6 +376,13 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             override fun onOneTapUnlock() {
                 runUnlockSequence(automatic = false)
             }
+            override fun onDismissQuickUnlockBanner() {
+                mainHandler.removeCallbacks(hideQuickUnlockRunnable)
+                if (quickUnlockBannerVisible) {
+                    quickUnlockBannerVisible = false
+                    pushControlsState(MoonlightBridge.getStats())
+                }
+            }
             override fun onTogglePrivacyScreen() {
                 val bridge = hostControl ?: return
                 val nextEnabled = !privacyActive
@@ -499,11 +517,19 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             override fun onEnterPiP() = tryEnterPictureInPicture()
             override fun onRetryConnection() {
                 if (stopping.get()) return
-                connectionErrorText = null
-                connected = false
-                trafficTracker.reset()
-                pushControlsState(MoonlightBridge.getStats(), statusOverride = "正在重新建立连接…")
-                startNativeStream()
+                shutdownAndFinish(
+                    errorMessage = null,
+                    reconnectPresetId = qualityPresetId,
+                    reconnectCodec = codecPreference
+                )
+            }
+            override fun onRetryWithSmoothPreset() {
+                if (stopping.get()) return
+                shutdownAndFinish(
+                    errorMessage = null,
+                    reconnectPresetId = "smooth720",
+                    reconnectCodec = codecPreference
+                )
             }
             override fun onDisconnect() = confirmDisconnect()
             override fun onDisconnectImmediate() = shutdownAndFinish(errorMessage = connectionErrorText)
@@ -972,13 +998,28 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     }
 
     private fun maybeRunAutoUnlock() {
-        if (!autoUnlock || !hostLocked || autoUnlockAttempted || viewOnlyMode) return
+        if (!autoUnlock || autoUnlockAttempted || viewOnlyMode) return
         if (unlockSecret.isNullOrEmpty()) return
         autoUnlockAttempted = true
-        mainHandler.postDelayed({ runUnlockSequence(automatic = true) }, 450L)
+        if (hostLocked) {
+            // Host 47995 companion explicitly confirmed lock screen -> auto-type immediately
+            mainHandler.postDelayed({ runUnlockSequence(automatic = true) }, 500L)
+        } else {
+            // Without 47995 lock telemetry we must not blindly type credentials into an
+            // unlocked app; surface a 1-tap top banner for 12s instead.
+            quickUnlockBannerVisible = true
+            pushControlsState(MoonlightBridge.getStats())
+            mainHandler.removeCallbacks(hideQuickUnlockRunnable)
+            mainHandler.postDelayed(hideQuickUnlockRunnable, 12_000L)
+        }
     }
 
     private fun runUnlockSequence(automatic: Boolean) {
+        mainHandler.removeCallbacks(hideQuickUnlockRunnable)
+        if (quickUnlockBannerVisible) {
+            quickUnlockBannerVisible = false
+            pushControlsState(MoonlightBridge.getStats())
+        }
         val secret = unlockSecret
         if (secret.isNullOrEmpty() || !connected || stopping.get()) {
             if (!automatic) {
@@ -988,19 +1029,48 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         }
         Toast.makeText(
             this,
-            if (automatic) "检测到锁屏，正在自动解锁…" else "正在发送保存的锁屏密码…",
+            if (automatic) "检测到锁屏，正在自动解锁…" else "正在输入已保存的锁屏密码…",
             Toast.LENGTH_SHORT
         ).show()
-        // Wake lock screen (Space), inject encrypted UTF-8 secret, press Enter.
-        sendChord(0x20, emptyList(), extended = false)
-        mainHandler.postDelayed({
-            if (stopping.get() || !connected) return@postDelayed
-            MoonlightBridge.nativeSendUtf8Text(secret.toByteArray(StandardCharsets.UTF_8))
-            mainHandler.postDelayed({
-                if (stopping.get() || !connected) return@postDelayed
-                sendChord(0x0D, emptyList(), extended = false)
-            }, 140L)
-        }, 650L)
+
+        // Windows LogonUI secure desktop ignores Unicode text events; send real hardware
+        // Virtual-Key strokes (with explicit Shift state) after waking the lock curtain.
+        val strokes = AsciiVkTypingEncoder.encode(secret)
+        Thread({
+            try {
+                if (stopping.get() || !connected) return@Thread
+                sendChord(0x20, emptyList(), extended = false) // Space to dismiss lock curtain
+                Thread.sleep(1000L)
+                for (stroke in strokes) {
+                    if (stopping.get() || !connected) return@Thread
+                    if (stroke.vk != 0.toShort()) {
+                        if (stroke.shift) {
+                            sendKey(KeyCodeMap.VK_LSHIFT, true, MoonlightBridge.MODIFIER_SHIFT, false)
+                            Thread.sleep(15L)
+                            sendKey(stroke.vk, true, MoonlightBridge.MODIFIER_SHIFT, false)
+                            Thread.sleep(22L)
+                            sendKey(stroke.vk, false, MoonlightBridge.MODIFIER_SHIFT, false)
+                            Thread.sleep(15L)
+                            sendKey(KeyCodeMap.VK_LSHIFT, false, 0, false)
+                        } else {
+                            sendKey(stroke.vk, true, 0, false)
+                            Thread.sleep(22L)
+                            sendKey(stroke.vk, false, 0, false)
+                        }
+                    } else if (!stroke.fallbackUtf8.isNullOrEmpty()) {
+                        MoonlightBridge.nativeSendUtf8Text(
+                            stroke.fallbackUtf8.toByteArray(StandardCharsets.UTF_8)
+                        )
+                    }
+                    Thread.sleep(35L)
+                }
+                if (stopping.get() || !connected) return@Thread
+                Thread.sleep(160L)
+                sendChord(0x0D, emptyList(), extended = false) // Enter
+            } catch (_: InterruptedException) {
+                // Interrupted during teardown.
+            }
+        }, "LuluUnlockTyping").start()
     }
 
     private fun confirmDisconnect() {
@@ -1196,8 +1266,30 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
 
     override fun onConnectionTerminated(errorCode: Int) {
         mainHandler.post {
-            val message = if (errorCode == 0) null else "远程连接已中断（错误码 $errorCode）。"
-            shutdownAndFinish(message)
+            if (stopping.get() || isFinishing) return@post
+            if (errorCode == 0) {
+                shutdownAndFinish(null)
+                return@post
+            }
+            if (StreamHealthAdvisor.shouldAutoReconnect(errorCode, autoReconnectAttempt)) {
+                val nextAttempt = autoReconnectAttempt + 1
+                Toast.makeText(
+                    this,
+                    "网络波动（错误码 $errorCode），正在自动重连（$nextAttempt/2）…",
+                    Toast.LENGTH_SHORT
+                ).show()
+                shutdownAndFinish(
+                    errorMessage = null,
+                    reconnectPresetId = qualityPresetId,
+                    reconnectCodec = codecPreference,
+                    isAutoReconnect = true
+                )
+            } else {
+                connected = false
+                connectionErrorText =
+                    "远程连接已中断（错误码 $errorCode）。可能是代理 TUN 或网络抖动导致，可尝试重新连接或切换 720p 流畅模式。"
+                pushControlsState(MoonlightBridge.getStats())
+            }
         }
     }
 
@@ -1257,6 +1349,7 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 codecPreference = codecPreference,
                 connectedGamepads = gamepadMapper.connectedCount,
                 hasSavedUnlockSecret = !unlockSecret.isNullOrEmpty(),
+                showQuickUnlockBanner = quickUnlockBannerVisible,
                 hasHostControl = hostControl != null,
                 micActive = micActive,
                 privacyActive = privacyActive,
@@ -1292,10 +1385,12 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         errorMessage: String?,
         reconnectPresetId: String? = null,
         reconnectCodec: String? = null,
-        lockHostOnExit: Boolean = false
+        lockHostOnExit: Boolean = false,
+        isAutoReconnect: Boolean = false
     ) {
         if (!stopping.compareAndSet(false, true)) return
         mainHandler.removeCallbacks(statsTicker)
+        mainHandler.removeCallbacks(hideQuickUnlockRunnable)
         releaseAllHeldKeys()
         streamView.releaseAllInputs()
         gamepadMapper.releaseAll()
@@ -1315,6 +1410,9 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             }
             if (lockHostOnExit) {
                 putExtra(RESULT_EXTRA_LOCK_HOST_ON_EXIT, true)
+            }
+            if (isAutoReconnect) {
+                putExtra(RESULT_EXTRA_AUTO_RECONNECT, true)
             }
         }
         setResult(if (errorMessage == null) RESULT_OK else RESULT_CANCELED, resultIntent)

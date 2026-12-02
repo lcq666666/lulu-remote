@@ -118,6 +118,7 @@ class MoonlightLauncher {
         String? reconnectPresetId,
         String? reconnectCodec,
         bool lockHostOnExit,
+        bool autoReconnect,
       })> launchBuiltInAndroidStream(
     SunshineStreamSession session, {
     required bool savePreview,
@@ -129,6 +130,7 @@ class MoonlightLauncher {
     bool hostLocked = false,
     bool canLockHost = false,
     String? controlCode,
+    int autoReconnectAttempt = 0,
   }) async {
     final reply = await _channel.invokeMapMethod<String, dynamic>(
       'launchBuiltInStream',
@@ -142,6 +144,7 @@ class MoonlightLauncher {
         hostLocked: hostLocked,
         canLockHost: canLockHost,
         controlCode: controlCode,
+        autoReconnectAttempt: autoReconnectAttempt,
       ),
     );
     return (
@@ -151,6 +154,7 @@ class MoonlightLauncher {
       reconnectPresetId: reply?['reconnectPresetId'] as String?,
       reconnectCodec: reply?['reconnectCodec'] as String?,
       lockHostOnExit: reply?['lockHostOnExit'] as bool? ?? false,
+      autoReconnect: reply?['autoReconnect'] as bool? ?? false,
     );
   }
 

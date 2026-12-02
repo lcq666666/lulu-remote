@@ -71,6 +71,7 @@ class SessionControlsOverlay(
         val codecPreference: String = "auto",
         val connectedGamepads: Int = 0,
         val hasSavedUnlockSecret: Boolean = false,
+        val showQuickUnlockBanner: Boolean = false,
         val hasHostControl: Boolean = false,
         val micActive: Boolean = false,
         val privacyActive: Boolean = false,
@@ -103,6 +104,7 @@ class SessionControlsOverlay(
         fun onSelectQualityPreset(presetId: String)
         fun onCycleCodecPreference()
         fun onOneTapUnlock()
+        fun onDismissQuickUnlockBanner()
         fun onTogglePrivacyScreen()
         fun onToggleMic()
         fun onPullClipboard()
@@ -119,6 +121,7 @@ class SessionControlsOverlay(
         fun onSendCustomShortcut(item: CustomShortcutItem)
         fun onEnterPiP()
         fun onRetryConnection()
+        fun onRetryWithSmoothPreset()
         fun onDisconnect()
         fun onDisconnectImmediate()
         fun onRightDockInsetChanged(insetPx: Int)
@@ -143,10 +146,12 @@ class SessionControlsOverlay(
     private val dockExpandHandle: TextView
     private val portraitOrb: TextView
     private val viewOnlyPill: TextView
+    private val quickUnlockPill: LinearLayout
 
     private val waitingCard: LinearLayout
     private val waitingText: TextView
     private val errorButtonRow: LinearLayout
+    private val smoothRetryButton: TextView
 
     private var shield: View? = null
     private var drawerPanel: LinearLayout? = null
@@ -166,6 +171,9 @@ class SessionControlsOverlay(
             gravity = Gravity.CENTER
             setLineSpacing(dp(3f).toFloat(), 1f)
         }
+        smoothRetryButton = actionPillButton("流畅模式重连", 0xFF0F766E.toInt()) {
+            actions.onRetryWithSmoothPreset()
+        }
         errorButtonRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -176,7 +184,13 @@ class SessionControlsOverlay(
                     actions.onRetryConnection()
                 },
                 LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36f)).apply {
-                    rightMargin = dp(10f)
+                    rightMargin = dp(8f)
+                }
+            )
+            addView(
+                smoothRetryButton,
+                LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36f)).apply {
+                    rightMargin = dp(8f)
                 }
             )
             addView(
@@ -312,6 +326,44 @@ class SessionControlsOverlay(
                 topMargin = dp(12f)
             }
         )
+
+        // 6. Top-center 1-tap Lock-Screen Unlock banner (safe fallback when 47995 lock status unavailable)
+        quickUnlockPill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = GONE
+            elevation = dp(9f).toFloat()
+            setPadding(dp(14f), dp(7f), dp(8f), dp(7f))
+            background = GradientDrawable().apply {
+                setColor(0xE61D4ED8.toInt())
+                cornerRadius = dp(20f).toFloat()
+                setStroke(dp(1f), 0x88BFDBFE.toInt())
+            }
+            addView(TextView(context).apply {
+                text = "点此一键解锁电脑"
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                setOnClickListener {
+                    actions.onDismissQuickUnlockBanner()
+                    actions.onOneTapUnlock()
+                }
+            })
+            addView(TextView(context).apply {
+                text = "×"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(0xCCFFFFFF.toInt())
+                setPadding(dp(10f), 0, dp(4f), 0)
+                setOnClickListener { actions.onDismissQuickUnlockBanner() }
+            })
+        }
+        addView(
+            quickUnlockPill,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(12f)
+            }
+        )
     }
 
     private val fadeOrbRunnable = Runnable {
@@ -325,8 +377,10 @@ class SessionControlsOverlay(
         state = next
         waitingText.text = next.errorText ?: next.statusText
         errorButtonRow.visibility = if (next.errorText != null) VISIBLE else GONE
+        smoothRetryButton.visibility = if (next.qualityPresetId != "smooth720") VISIBLE else GONE
         waitingCard.visibility = if (next.connected && next.errorText == null) GONE else VISIBLE
         viewOnlyPill.visibility = if (next.connected && next.viewOnly) VISIBLE else GONE
+        quickUnlockPill.visibility = if (next.connected && !next.viewOnly && next.showQuickUnlockBanner) VISIBLE else GONE
         if (next.connected && !prev.connected) {
             scheduleOrbFade()
         }
@@ -635,6 +689,44 @@ class SessionControlsOverlay(
         body.addView(quickRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12f)
         })
+
+        // High-latency / Proxy TUN diagnostic banner when RTT >= 180ms or loss >= 5%
+        val advice = StreamHealthAdvisor.evaluate(state.rttMs, state.lossPercent, state.qualityPresetId)
+        if (state.connected && advice.level == StreamHealthAdvisor.Level.POOR) {
+            val warnCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                background = GradientDrawable().apply {
+                    setColor(0xFF3B2A14.toInt())
+                    cornerRadius = dp(12f).toFloat()
+                    setStroke(dp(1f), 0x66F59E0B)
+                }
+            }
+            warnCard.addView(TextView(context).apply {
+                text = advice.headline
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFFFCD34D.toInt())
+            })
+            warnCard.addView(TextView(context).apply {
+                text = advice.detail
+                textSize = 11f
+                setTextColor(0xFFFDE68A.toInt())
+                setPadding(0, dp(3f), 0, if (advice.suggestSmoothPreset) dp(8f) else 0)
+            })
+            if (advice.suggestSmoothPreset) {
+                warnCard.addView(
+                    actionPillButton("切换 720p 流畅防断线", 0xFFD97706.toInt()) {
+                        closeMenu()
+                        actions.onSelectQualityPreset("smooth720")
+                    },
+                    LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(32f))
+                )
+            }
+            body.addView(warnCard, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            })
+        }
 
         // Section label: 操作
         body.addView(TextView(context).apply {

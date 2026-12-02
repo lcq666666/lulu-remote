@@ -62,6 +62,7 @@ class SunshineStreamSession {
     bool hostLocked = false,
     bool canLockHost = false,
     String? controlCode,
+    int autoReconnectAttempt = 0,
   }) =>
       {
         'deviceId': device.id,
@@ -92,6 +93,7 @@ class SunshineStreamSession {
         'canLockHost': canLockHost,
         if (controlCode != null && controlCode.isNotEmpty)
           'controlCode': controlCode,
+        'autoReconnectAttempt': autoReconnectAttempt,
       };
 }
 

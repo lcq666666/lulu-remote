@@ -415,7 +415,21 @@ class _HomeScreenState extends State<HomeScreen> {
     var activeViewOnly = viewOnly;
     var activeOverrideAppId = overrideAppId;
     var activeOverrideAppName = overrideAppName;
+    var consecutiveAutoReconnects = 0;
     while (mounted) {
+      if (consecutiveAutoReconnects > 0) {
+        final wake = await _meshWake.ensureReadyFor(
+          activeDevice.meshAddress,
+          onStage: (stage) {
+            if (mounted) setState(() => _connectStage = stage);
+          },
+        );
+        if (!mounted) return;
+        if (!wake.canProceed) {
+          if (wake.message case final msg?) _snack(msg);
+          return;
+        }
+      }
       final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
       final session = await _sunshineSessions.startOrResume(
         device: activeDevice,
@@ -464,6 +478,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final previewPath =
           _savePreviews ? _previewStore.previewPathFor(activeDevice.id) : null;
+      final sessionStartedAt = DateTime.now();
       final outcome = await _launcher.launchBuiltInAndroidStream(
         session,
         savePreview: _savePreviews,
@@ -475,6 +490,7 @@ class _HomeScreenState extends State<HomeScreen> {
         hostLocked: hostLocked,
         canLockHost: controlCode != null,
         controlCode: controlCode,
+        autoReconnectAttempt: consecutiveAutoReconnects,
       );
       if (!mounted) return;
       if (outcome.previewSaved && _savePreviews) {
@@ -502,7 +518,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ? VideoCodecPreference.fromName(nextCodec)
             : _preset.codec;
         _updatePreset(base.copyWith(fps: _preset.fps, codec: codec));
-        activeViewOnly = false;
+        if (outcome.autoReconnect) {
+          final ranLongEnough =
+              DateTime.now().difference(sessionStartedAt).inSeconds >= 20;
+          consecutiveAutoReconnects =
+              ranLongEnough ? 1 : (consecutiveAutoReconnects + 1);
+          await Future<void>.delayed(const Duration(milliseconds: 800));
+        } else {
+          consecutiveAutoReconnects = 0;
+          activeViewOnly = false;
+        }
         continue;
       }
       if (outcome.error case final message? when message.isNotEmpty) {
