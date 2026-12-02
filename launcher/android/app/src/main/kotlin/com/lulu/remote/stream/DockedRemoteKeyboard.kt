@@ -238,7 +238,11 @@ class DockedRemoteKeyboard(
         populateShortcuts(if (parsed.isNotEmpty()) parsed else defaultShortcuts)
     }
 
+    var activeShortcuts: List<ShortcutItem> = defaultShortcuts
+        private set
+
     private fun populateShortcuts(items: List<ShortcutItem>) {
+        activeShortcuts = items
         shortcutRow.removeAllViews()
         for (item in items) {
             shortcutRow.addView(

@@ -25,6 +25,8 @@ class Device {
     this.nickname = '',
     this.alternateAddresses = const [],
     this.autoUnlockEnabled = false,
+    this.favorite = false,
+    this.lastConnectedAt,
   });
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
@@ -50,6 +52,10 @@ class Device {
             if (item is String && item.trim().isNotEmpty) item.trim(),
         ],
         autoUnlockEnabled: json['autoUnlockEnabled'] as bool? ?? false,
+        favorite: json['favorite'] as bool? ?? false,
+        lastConnectedAt: json['lastConnectedAt'] == null
+            ? null
+            : DateTime.tryParse(json['lastConnectedAt'] as String),
         lastSeen: json['lastSeen'] == null
             ? null
             : DateTime.tryParse(json['lastSeen'] as String),
@@ -89,6 +95,12 @@ class Device {
   /// Non-secret preference: whether to attempt a single automatic lock-screen
   /// unlock using the encrypted credential in [SecureStore] when connecting.
   final bool autoUnlockEnabled;
+
+  /// Non-secret UI preference: pinned in Quick Connect favorites.
+  final bool favorite;
+
+  /// Non-secret timestamp of the most recent remote session.
+  final DateTime? lastConnectedAt;
 
   String get displayName => nickname.isEmpty ? name : nickname;
 
@@ -136,6 +148,9 @@ class Device {
         if (alternateAddresses.isNotEmpty)
           'alternateAddresses': alternateAddresses,
         if (autoUnlockEnabled) 'autoUnlockEnabled': true,
+        if (favorite) 'favorite': true,
+        if (lastConnectedAt != null)
+          'lastConnectedAt': lastConnectedAt!.toIso8601String(),
         'lastSeen': lastSeen?.toIso8601String(),
       };
 
@@ -147,6 +162,8 @@ class Device {
     NetworkKind? network,
     List<String>? alternateAddresses,
     bool? autoUnlockEnabled,
+    bool? favorite,
+    DateTime? lastConnectedAt,
     String? wakeMac,
   }) =>
       Device(
@@ -167,6 +184,8 @@ class Device {
         nickname: nickname,
         alternateAddresses: alternateAddresses ?? this.alternateAddresses,
         autoUnlockEnabled: autoUnlockEnabled ?? this.autoUnlockEnabled,
+        favorite: favorite ?? this.favorite,
+        lastConnectedAt: lastConnectedAt ?? this.lastConnectedAt,
       );
 }
 

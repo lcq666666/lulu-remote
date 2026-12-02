@@ -86,4 +86,32 @@ class RemoteViewportTest {
         assertEquals(fullH, vp.baseHeight)
         assertTrue(vp.top + vp.height <= 1700.5f)
     }
+
+    @Test
+    fun rightDockInsetAndKeyboardInsetKeepDesktopClearOfSideDockAndTaskbar() {
+        val vp = RemoteViewport()
+        // 2400x1080 landscape phone with 168px (56dp @ 3x) right-edge dock bar
+        vp.fit(containerW = 2400, containerH = 1080, videoW = 1920, videoH = 1080)
+        assertTrue(vp.setRightDockInset(168))
+        // Available width is 2232px -> 1920x1080 fits completely left of the dock
+        assertEquals(1920, vp.baseWidth)
+        assertEquals(1080, vp.baseHeight)
+        assertTrue(vp.left + vp.width <= 2400f - 168f + 0.5f)
+        assertEquals(156f, vp.left, 0.5f)
+
+        // Opening 360px keyboard simultaneously shrinks height to 720px and keeps desktop
+        // both above the keyboard (Windows taskbar unobstructed) AND left of the side dock
+        assertTrue(vp.setKeyboardInset(360))
+        assertEquals(720, vp.baseHeight)
+        assertEquals(1280, vp.baseWidth)
+        assertTrue(vp.left + vp.width <= 2400f - 168f + 0.5f)
+        assertTrue(vp.top + vp.height <= 720.5f)
+
+        // Collapsing dock & closing keyboard restores full centered desktop
+        assertTrue(vp.setRightDockInset(0))
+        assertTrue(vp.setKeyboardInset(0))
+        assertEquals(240f, vp.left, 0.5f)
+        assertEquals(1920, vp.baseWidth)
+        assertEquals(1080, vp.baseHeight)
+    }
 }

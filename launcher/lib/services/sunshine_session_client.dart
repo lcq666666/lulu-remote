@@ -13,6 +13,17 @@ import '../models/device.dart';
 import '../models/quality_preset.dart';
 import 'secure_store.dart';
 
+/// Application entry advertised by Sunshine `/applist` for quick launch.
+class SunshineAppEntry {
+  const SunshineAppEntry({
+    required this.id,
+    required this.title,
+  });
+
+  final int id;
+  final String title;
+}
+
 /// Negotiated parameters passed to the native Moonlight streaming engine.
 class SunshineStreamSession {
   const SunshineStreamSession({
@@ -115,6 +126,9 @@ class SunshineSessionClient {
     required Device device,
     required QualityPreset preset,
     String extraQueryParameters = '',
+    int? overrideAppId,
+    String? overrideAppName,
+    void Function(String stage)? onStage,
     XmlFetcher? plainFetcherOverride,
     XmlFetcher? tlsFetcherOverride,
     Duration retryDelay = const Duration(milliseconds: 450),
@@ -159,6 +173,7 @@ class SunshineSessionClient {
 
       // 1. Probe plaintext /serverinfo for HttpsPort first (with 1 automatic retry
       //    for Tailscale DERP / mobile network cold-start blips).
+      onStage?.call('正在探测主机信息…');
       final plainInfo = await _withTransientRetry(
         () => plainGet(
           Uri.parse('${device.nvhttpBase}/serverinfo')
@@ -200,14 +215,17 @@ class SunshineSessionClient {
       final currentGame =
           int.tryParse(_xmlText(tlsInfo, 'currentgame') ?? '') ?? 0;
 
-      // 3. Resolve AppId if missing.
-      var appId = device.appId;
+      // 3. Resolve AppId if missing or overridden for Quick Launch.
+      var appId = overrideAppId ??
+          (overrideAppName == null ? device.appId : null);
       if (appId == null || appId <= 0) {
+        onStage?.call('正在读取远程应用列表…');
         appId = await _resolveAppId(
           tlsGet: tlsGet,
           device: device,
           httpsPort: httpsPort,
           uniqueId: uniqueId,
+          targetAppName: overrideAppName ?? device.appName,
         );
       }
       if (appId == null || appId <= 0) {
@@ -223,6 +241,7 @@ class SunshineSessionClient {
       final riKeyId = _random.nextInt(0x7fffffff) + 1;
 
       var resuming = currentGame != 0 && currentGame == appId;
+      onStage?.call(resuming ? '正在恢复远程桌面会话…' : '正在启动远程桌面会话…');
       // If a different app/session is stuck open on Sunshine, cancel it before launching.
       if (currentGame != 0 && currentGame != appId) {
         await _bestEffortCancel(
@@ -372,11 +391,97 @@ class SunshineSessionClient {
     }
   }
 
+  /// Fetches all applications published by Sunshine `/applist` for 1-tap quick launch.
+  Future<List<SunshineAppEntry>> fetchAppList({
+    required Device device,
+    XmlFetcher? plainFetcherOverride,
+    XmlFetcher? tlsFetcherOverride,
+    Duration retryDelay = const Duration(milliseconds: 350),
+  }) async {
+    final certPem = await _secureStore.readClientCertPem();
+    final keyPem = await _secureStore.readClientKeyPem();
+    final uniqueId = await _secureStore.readUniqueId();
+    final serverCertHex = await _secureStore.readServerCertHex(device.id);
+    if (certPem == null ||
+        certPem.isEmpty ||
+        keyPem == null ||
+        keyPem.isEmpty ||
+        uniqueId == null ||
+        uniqueId.isEmpty ||
+        serverCertHex == null ||
+        serverCertHex.isEmpty) {
+      return const [];
+    }
+
+    final serverCertDer = _hexDecode(serverCertHex);
+    HttpClient? plainClient;
+    HttpClient? tlsClient;
+    try {
+      final plainGet = plainFetcherOverride ??
+          ((Uri uri) {
+            plainClient ??= HttpClient()..findProxy = (_) => 'DIRECT';
+            return _getXml(plainClient!, uri);
+          });
+      final tlsGet = tlsFetcherOverride ??
+          ((Uri uri) {
+            tlsClient ??= _createTlsClient(
+              certPem: certPem,
+              keyPem: keyPem,
+              serverCertDer: serverCertDer,
+            );
+            return _getXml(tlsClient!, uri);
+          });
+
+      var httpsPort = device.sunshinePort - 5;
+      try {
+        final plainInfo = await _withTransientRetry(
+          () => plainGet(
+            Uri.parse('${device.nvhttpBase}/serverinfo')
+                .replace(queryParameters: {'uniqueid': uniqueId}),
+          ),
+          retryDelay: retryDelay,
+        );
+        httpsPort =
+            int.tryParse(_xmlText(plainInfo, 'HttpsPort') ?? '') ?? httpsPort;
+      } on Object {
+        // Fall back to default derived HTTPS port.
+      }
+
+      final uri = Uri(
+        scheme: 'https',
+        host: device.meshAddress,
+        port: httpsPort,
+        path: '/applist',
+        queryParameters: {'uniqueid': uniqueId},
+      );
+      final doc = await _withTransientRetry(
+        () => tlsGet(uri),
+        retryDelay: retryDelay,
+      );
+      return parseAppListXml(doc);
+    } finally {
+      plainClient?.close(force: true);
+      tlsClient?.close(force: true);
+    }
+  }
+
+  static List<SunshineAppEntry> parseAppListXml(XmlDocument doc) {
+    final apps = <SunshineAppEntry>[];
+    for (final app in doc.findAllElements('App')) {
+      final title = (_childText(app, 'AppTitle') ?? '').trim();
+      final id = int.tryParse(_childText(app, 'ID') ?? '');
+      if (id == null || id <= 0 || title.isEmpty) continue;
+      apps.add(SunshineAppEntry(id: id, title: title));
+    }
+    return apps;
+  }
+
   Future<int?> _resolveAppId({
     required XmlFetcher tlsGet,
     required Device device,
     required int httpsPort,
     required String uniqueId,
+    String? targetAppName,
   }) async {
     final uri = Uri(
       scheme: 'https',
@@ -386,18 +491,14 @@ class SunshineSessionClient {
       queryParameters: {'uniqueid': uniqueId},
     );
     final doc = await tlsGet(uri);
-    int? fallbackId;
-    for (final app in doc.findAllElements('App')) {
-      final title = _childText(app, 'AppTitle');
-      final id = int.tryParse(_childText(app, 'ID') ?? '');
-      if (id == null || id <= 0) continue;
-      fallbackId ??= id;
-      if (title != null &&
-          title.toLowerCase() == device.appName.toLowerCase()) {
-        return id;
+    final apps = parseAppListXml(doc);
+    final wanted = (targetAppName ?? device.appName).toLowerCase();
+    for (final app in apps) {
+      if (app.title.toLowerCase() == wanted) {
+        return app.id;
       }
     }
-    return fallbackId;
+    return apps.isNotEmpty ? apps.first.id : null;
   }
 
   static void _appendExtraQuery(Map<String, String> target, String extra) {

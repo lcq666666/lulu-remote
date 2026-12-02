@@ -183,6 +183,12 @@ class StreamInputView(
         }
     }
 
+    fun setRightDockInset(insetPx: Int) {
+        if (viewport.setRightDockInset(insetPx)) {
+            updateSurfaceLayout()
+        }
+    }
+
     fun resetViewport() {
         releaseAllInputs()
         viewport.reset()

@@ -46,6 +46,7 @@ class RemoteViewport {
         private set
 
     private var keyboardInset: Int = 0
+    private var rightDockInset: Int = 0
     private var edgePanned: Boolean = false
 
     val width: Float get() = baseWidth * scale
@@ -66,11 +67,12 @@ class RemoteViewport {
 
     private fun recomputeBaseBounds() {
         if (containerWidth <= 0 || containerHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+        val availableW = max(1, containerWidth - rightDockInset)
         val availableH = max(1, containerHeight - keyboardInset)
-        val fitScale = min(containerWidth.toDouble() / videoWidth, availableH.toDouble() / videoHeight)
+        val fitScale = min(availableW.toDouble() / videoWidth, availableH.toDouble() / videoHeight)
         baseWidth = max(1, (videoWidth * fitScale).toInt())
         baseHeight = max(1, (videoHeight * fitScale).toInt())
-        baseLeft = (containerWidth - baseWidth) / 2
+        baseLeft = (availableW - baseWidth) / 2
         baseTop = (availableH - baseHeight) / 2
     }
 
@@ -128,16 +130,32 @@ class RemoteViewport {
         return true
     }
 
+    /** Reserves right-edge dock width so the desktop stays clear of side controls. */
+    fun setRightDockInset(inset: Int): Boolean {
+        val safe = max(0, inset)
+        if (rightDockInset == safe) return false
+        rightDockInset = safe
+        recomputeBaseBounds()
+        if (!isZoomed) {
+            edgePanned = false
+            offsetX = 0f
+            offsetY = 0f
+        }
+        constrainOffset()
+        return true
+    }
+
     /** Pans viewport when cursor approaches screen edges while zoomed or keyboard is open. */
     fun followPointerIfNeeded(normX: Float, normY: Float, marginPx: Float) {
         if (baseHeight <= 0 || (!isZoomed && keyboardInset <= 0)) return
+        val visibleW = max(1, containerWidth - rightDockInset)
         val visibleH = max(1, containerHeight - keyboardInset)
         var panX = 0f
         var panY = 0f
         if (isZoomed) {
             val sx = screenX(normX)
-            val mX = min(marginPx, containerWidth / 2f)
-            panX = sx.coerceIn(mX, containerWidth - mX) - sx
+            val mX = min(marginPx, visibleW / 2f)
+            panX = sx.coerceIn(mX, visibleW - mX) - sx
         }
         val sy = screenY(normY)
         val mY = min(marginPx, visibleH / 2f)

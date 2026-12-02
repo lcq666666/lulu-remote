@@ -117,6 +117,9 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
     private var autoUnlockAttempted = false
     private var hardwareImeMode = false
     private var orientationMode = SessionControlsOverlay.OrientationMode.AUTO
+    private val trafficTracker = SessionTrafficTracker()
+    private var rightDockInsetPx = 0
+    private var connectionErrorText: String? = null
 
     private val gamepadMapper = GamepadMapper { packet ->
         MoonlightBridge.nativeSendControllerEvent(
@@ -218,6 +221,10 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         virtualMouse = VirtualMouseOverlay(
             context = this,
             streamView = streamView,
+            initialExpanded = prefs.getBoolean("virtualMouseExpanded", false),
+            onExpandedChanged = { expanded ->
+                prefs.edit().putBoolean("virtualMouseExpanded", expanded).apply()
+            },
             onRequestClose = {
                 virtualMouse.visibility = View.GONE
                 prefs.edit().putBoolean("virtualMouseVisible", false).apply()
@@ -233,8 +240,11 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         val dp = resources.displayMetrics.density
         rootFrame.addView(
             virtualMouse,
-            FrameLayout.LayoutParams((212 * dp).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                bottomMargin = (56 * dp).toInt()
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL or Gravity.END
+            ).apply {
                 rightMargin = (14 * dp).toInt()
             }
         )
@@ -295,9 +305,10 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 }
                 pushControlsState(MoonlightBridge.getStats())
             }
-            override fun onToggleRelativeTouch() {
-                streamView.relativeTouchMode = !streamView.relativeTouchMode
-                prefs.edit().putBoolean("relativeTouch", streamView.relativeTouchMode).apply()
+            override fun onSetRelativeTouch(relative: Boolean) {
+                if (streamView.relativeTouchMode == relative) return
+                streamView.relativeTouchMode = relative
+                prefs.edit().putBoolean("relativeTouch", relative).apply()
                 pushControlsState(MoonlightBridge.getStats())
             }
             override fun onTogglePointerCapture() {
@@ -437,6 +448,26 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 }, "LuluDisplayRestore").start()
             }
             override fun onResetZoom() = streamView.resetViewport()
+            override fun onShowDesktop() {
+                if (viewOnlyMode) return
+                sendChord(0x44, listOf(KeyCodeMap.VK_LWIN), extended = false)
+            }
+            override fun onShowAllWindows() {
+                if (viewOnlyMode) return
+                sendChord(0x09, listOf(KeyCodeMap.VK_LWIN), extended = false)
+            }
+            override fun onSendTaskManager() {
+                if (viewOnlyMode) return
+                sendChord(0x1B, listOf(KeyCodeMap.VK_LCONTROL, KeyCodeMap.VK_LSHIFT), extended = false)
+            }
+            override fun onLockRemoteHost() {
+                if (viewOnlyMode) return
+                sendChord(0x4C, listOf(KeyCodeMap.VK_LWIN), extended = false)
+            }
+            override fun onSwitchRemoteIme() {
+                if (viewOnlyMode) return
+                sendChord(0x20, listOf(KeyCodeMap.VK_LWIN), extended = false)
+            }
             override fun onSendCtrlAltDel() {
                 if (viewOnlyMode) return
                 val bridge = hostControl
@@ -461,8 +492,27 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                     )
                 }
             }
+            override fun onSendCustomShortcut(item: SessionControlsOverlay.CustomShortcutItem) {
+                if (viewOnlyMode) return
+                sendChord(item.vk, item.modifiers, item.extended)
+            }
             override fun onEnterPiP() = tryEnterPictureInPicture()
+            override fun onRetryConnection() {
+                if (stopping.get()) return
+                connectionErrorText = null
+                connected = false
+                trafficTracker.reset()
+                pushControlsState(MoonlightBridge.getStats(), statusOverride = "正在重新建立连接…")
+                startNativeStream()
+            }
             override fun onDisconnect() = confirmDisconnect()
+            override fun onDisconnectImmediate() = shutdownAndFinish(errorMessage = connectionErrorText)
+            override fun onRightDockInsetChanged(insetPx: Int) {
+                if (rightDockInsetPx == insetPx) return
+                rightDockInsetPx = insetPx
+                streamView.setRightDockInset(insetPx)
+                updateKeyboardInset()
+            }
         })
         rootFrame.addView(
             controls,
@@ -560,7 +610,10 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 val msg = lastStageFailure
                     ?: "无法建立串流连接（错误码 $lastRc）。请确认 Sunshine 正在运行且 UDP 端口可达。"
                 mainHandler.post {
-                    finishWithError(msg)
+                    if (stopping.get() || isFinishing) return@post
+                    connectionErrorText = msg
+                    connected = false
+                    pushControlsState(MoonlightBridge.getStats())
                 }
             }
         }, "LuluMoonlightStart").apply { start() }
@@ -1014,9 +1067,11 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             if (lp != null) {
                 val targetGravity = if (keyboard.isDockedTop) Gravity.TOP else Gravity.BOTTOM
                 val targetBottomMargin = if (keyboard.isDockedTop) 0 else systemImeBottomInset
-                if (lp.gravity != targetGravity || lp.bottomMargin != targetBottomMargin) {
+                val targetRightMargin = rightDockInsetPx
+                if (lp.gravity != targetGravity || lp.bottomMargin != targetBottomMargin || lp.rightMargin != targetRightMargin) {
                     lp.gravity = targetGravity
                     lp.bottomMargin = targetBottomMargin
+                    lp.rightMargin = targetRightMargin
                     keyboard.layoutParams = lp
                 }
             }
@@ -1028,17 +1083,16 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
             }
             streamView.setKeyboardInset(bottomInset)
 
-            // Keep virtual mouse floating cleanly above the keyboard/IME and taskbar
+            // Keep virtual mouse safely to the left of right dock and above keyboard/IME
             val vmLp = virtualMouse.layoutParams as? FrameLayout.LayoutParams
             if (vmLp != null) {
-                val baseMargin = (56 * dp).toInt()
-                val targetVmMargin = if (bottomInset > 0) bottomInset + (12 * dp).toInt() else baseMargin
-                if (vmLp.bottomMargin != targetVmMargin) {
-                    vmLp.bottomMargin = targetVmMargin
-                    virtualMouse.translationY = 0f
+                val targetRightMargin = rightDockInsetPx + (14 * dp).toInt()
+                if (vmLp.rightMargin != targetRightMargin) {
+                    vmLp.rightMargin = targetRightMargin
                     virtualMouse.layoutParams = vmLp
                 }
             }
+            virtualMouse.updateSafeInsets(rightDockInsetPx, bottomInset)
         }
     }
 
@@ -1187,6 +1241,8 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 deviceName = deviceName,
                 connected = connected,
                 statusText = statusOverride ?: if (connected) "已连接" else "正在连接…",
+                errorText = connectionErrorText,
+                trafficText = trafficTracker.formattedUsage(),
                 muted = audioRenderer.isMuted(),
                 viewOnly = viewOnlyMode,
                 relativeTouch = streamView.relativeTouchMode,
@@ -1215,7 +1271,15 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 rttMs = stats.rttMs,
                 decodeLatencyMs = videoDecoder.lastDecodeLatencyMs,
                 lossPercent = stats.videoLossPercent,
-                codecLabel = videoDecoder.activeCodecLabel
+                codecLabel = videoDecoder.activeCodecLabel,
+                customShortcuts = keyboard.activeShortcuts.map {
+                    SessionControlsOverlay.CustomShortcutItem(
+                        title = it.title,
+                        vk = it.vk,
+                        modifiers = it.modifiers,
+                        extended = it.extended
+                    )
+                }
             )
         )
     }

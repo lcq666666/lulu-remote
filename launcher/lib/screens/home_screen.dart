@@ -12,11 +12,13 @@ import '../models/remote_shortcut.dart';
 import '../services/adaptive_resolution_planner.dart';
 import '../services/builtin_mesh_service.dart';
 import '../services/component_installer.dart';
+import '../services/device_catalog_presenter.dart';
 import '../services/device_store.dart';
 import '../services/endpoint_selector.dart';
 import '../services/file_transfer_host.dart';
 import '../services/file_transfer_service.dart';
 import '../services/host_control_service.dart';
+import '../services/mesh_auto_wake_coordinator.dart';
 import '../services/mesh_status_service.dart';
 import '../services/moonlight_launcher.dart';
 import '../services/power_service.dart';
@@ -34,18 +36,21 @@ import '../widgets/device_card.dart';
 import '../widgets/file_transfer_dialog.dart';
 import '../widgets/host_control_sheet.dart';
 import '../widgets/lulu_ui.dart';
+import '../widgets/mobile_device_tile.dart';
 import '../widgets/power_settings.dart';
+import '../widgets/quick_connect_tab.dart';
 import '../widgets/remote_file_browser.dart';
 import '../widgets/shortcut_editor_dialog.dart';
 import '../widgets/unlock_secret_dialog.dart';
 import '../widgets/wake_relay_settings.dart';
 import '../widgets/windows_session_capsule.dart';
 import 'add_device_screen.dart';
+import 'device_detail_screen.dart';
 import 'pairing_screen.dart';
 import 'setup_checklist_screen.dart';
 import 'this_computer_screen.dart';
 
-enum _HomeTab { connect, host, settings }
+enum _HomeTab { connect, host, settings, assist }
 
 typedef _HostCheck = ({
   HostStatus status,
@@ -76,6 +81,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _deviceStore = DeviceStore();
   final _mesh = MeshStatusService();
+  final _meshWake = MeshAutoWakeCoordinator();
   final _launcher = MoonlightLauncher();
   final _secureStore = SecureStore();
   final _previewStore = RemotePreviewStore.instance;
@@ -102,6 +108,9 @@ class _HomeScreenState extends State<HomeScreen> {
   int _statusRefresh = 0;
   _HomeTab _tab = _HomeTab.connect;
   bool _manualRefresh = false;
+  bool _onlineExpanded = true;
+  bool _offlineExpanded = true;
+  String? _connectStage;
 
   @override
   void initState() {
@@ -318,12 +327,37 @@ class _HomeScreenState extends State<HomeScreen> {
     return check;
   }
 
-  Future<void> _connect(Device device, {bool viewOnly = false}) async {
+  Future<void> _connect(
+    Device device, {
+    bool viewOnly = false,
+    int? overrideAppId,
+    String? overrideAppName,
+  }) async {
     if (_connectingId != null || _saving) return;
-    setState(() => _connectingId = device.id);
+    setState(() {
+      _connectingId = device.id;
+      _connectStage = '正在检查连接通道…';
+    });
     var targetDevice = device;
     try {
+      if (Platform.isAndroid) {
+        final wake = await _meshWake.ensureReadyFor(
+          targetDevice.meshAddress,
+          onStage: (stage) {
+            if (mounted) setState(() => _connectStage = stage);
+          },
+        );
+        if (!mounted) return;
+        if (!wake.canProceed) {
+          if (wake.message case final msg?) _snack(msg);
+          if (wake.outcome == MeshWakeOutcome.needsLogin) {
+            _selectTab(_HomeTab.settings);
+          }
+          return;
+        }
+      }
       if (device.candidateAddresses.length > 1) {
+        if (mounted) setState(() => _connectStage = '正在探测最快线路…');
         final selected = await _endpointSelector.selectBest(device);
         if (selected != null) {
           targetDevice = selected.applyTo(device);
@@ -331,7 +365,12 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (!mounted) return;
       if (Platform.isAndroid) {
-        await _connectAndroidBuiltIn(targetDevice, viewOnly: viewOnly);
+        await _connectAndroidBuiltIn(
+          targetDevice,
+          viewOnly: viewOnly,
+          overrideAppId: overrideAppId,
+          overrideAppName: overrideAppName,
+        );
       } else if (Platform.isWindows) {
         await _connectWindows(targetDevice);
       } else {
@@ -345,7 +384,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (e.needsPairing) {
         _snack(e.message);
         if (mounted) {
-          setState(() => _connectingId = null);
+          setState(() {
+            _connectingId = null;
+            _connectStage = null;
+          });
           await _openPairing(targetDevice);
         }
         return;
@@ -354,35 +396,51 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       _snack('连接失败：$e');
     } finally {
-      if (mounted) setState(() => _connectingId = null);
+      if (mounted) {
+        setState(() {
+          _connectingId = null;
+          _connectStage = null;
+        });
+      }
     }
   }
 
   Future<void> _connectAndroidBuiltIn(
     Device device, {
     bool viewOnly = false,
+    int? overrideAppId,
+    String? overrideAppName,
   }) async {
     var activeDevice = device;
     var activeViewOnly = viewOnly;
+    var activeOverrideAppId = overrideAppId;
+    var activeOverrideAppName = overrideAppName;
     while (mounted) {
       final extraQuery = await _launcher.getBuiltInLaunchQueryParameters();
       final session = await _sunshineSessions.startOrResume(
         device: activeDevice,
         preset: _preset,
         extraQueryParameters: extraQuery,
+        overrideAppId: activeOverrideAppId,
+        overrideAppName: activeOverrideAppName,
+        onStage: (stage) {
+          if (mounted) setState(() => _connectStage = stage);
+        },
       );
       if (!mounted) return;
-      if (!activeDevice.paired || activeDevice.appId != session.appId) {
-        final updated =
-            activeDevice.copyWith(paired: true, appId: session.appId);
-        await _deviceStore.updateDevice(updated);
-        activeDevice = updated;
-        if (mounted) {
-          setState(() => _devices = [
-                for (final saved in _devices)
-                  if (saved.id == updated.id) updated else saved,
-              ]);
-        }
+      final now = DateTime.now();
+      final updated = activeDevice.copyWith(
+        paired: true,
+        appId: activeOverrideAppId == null ? session.appId : activeDevice.appId,
+        lastConnectedAt: now,
+      );
+      await _deviceStore.updateDevice(updated);
+      activeDevice = updated;
+      if (mounted) {
+        setState(() => _devices = [
+              for (final saved in _devices)
+                if (saved.id == updated.id) updated else saved,
+            ]);
       }
       final unlockSecret = await _secureStore.readUnlockSecret(activeDevice.id);
       final rawPowerCode = await _secureStore.readPowerCode(activeDevice.id);
@@ -704,11 +762,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openAddDevice([Device? existing]) async {
-    if (_saving || _connectingId != null) return;
+  Future<Device?> _openAddDevice([Device? existing]) async {
+    if (_saving || _connectingId != null) return null;
     final device = await _openDeviceForm(
         (dialog) => AddDeviceScreen(device: existing, dialog: dialog));
-    if (!mounted || device == null) return;
+    if (!mounted || device == null) return null;
     await _saveDeviceChange(() async {
       if (existing == null) {
         await _deviceStore.save([..._devices, device]);
@@ -721,6 +779,87 @@ class _HomeScreenState extends State<HomeScreen> {
         await _deviceStore.updateDevice(device);
       }
     });
+    return device;
+  }
+
+  Future<Device> _toggleDeviceFavorite(Device device, bool favorite) async {
+    final updated = device.copyWith(favorite: favorite);
+    await _deviceStore.updateDevice(updated);
+    if (mounted) {
+      setState(() => _devices = [
+            for (final saved in _devices)
+              if (saved.id == updated.id) updated else saved,
+          ]);
+    }
+    return updated;
+  }
+
+  Future<void> _handleQuickConnect(QuickConnectTarget target) async {
+    if (target.portWarning case final warning?) {
+      _snack(warning);
+    }
+    Device? matched;
+    for (final saved in _devices) {
+      if (saved.meshAddress.toLowerCase() == target.host.toLowerCase() &&
+          saved.sunshinePort == target.sunshinePort) {
+        matched = saved;
+        break;
+      }
+    }
+    if (matched != null) {
+      await _connect(matched);
+      return;
+    }
+    final created = Device(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: target.host,
+      meshAddress: target.host,
+      sunshinePort: target.sunshinePort,
+      webPort: target.sunshinePort + 1,
+      network: NetworkKind.detect(target.host) ?? NetworkKind.tailscale,
+    );
+    await _saveDeviceChange(() => _deviceStore.save([..._devices, created]));
+    if (!mounted) return;
+    await _connect(created);
+  }
+
+  Future<void> _openMobileDeviceDetail(Device device) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DeviceDetailScreen(
+          device: device,
+          status: _status[device.id]?.status,
+          responseTime: _status[device.id]?.elapsed,
+          previewFile: _previews[device.id],
+          onConnect: () => _connect(device),
+          onWatchOnly: () => _connect(device, viewOnly: true),
+          onBrowseFiles: () => _openFileBrowser(device),
+          onHostControl: () => _openHostControl(device),
+          onManageUnlock: () => _openUnlockSettings(device),
+          onTransfer: () => showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => FileTransferDialog(device: device),
+          ),
+          onEdit: () => _openAddDevice(device),
+          onDelete: () async {
+            final before = _devices.length;
+            await _deleteDevice(device);
+            return _devices.length < before;
+          },
+          onToggleFavorite: (fav) => _toggleDeviceFavorite(device, fav),
+          onWake: device.wakeMac == null ? null : () => _wake(device),
+          onPower: (action) => _powerAction(device, action),
+          onAndroidHelp: () => _showAndroidHelp(device),
+          onFetchApps: (d) => _sunshineSessions.fetchAppList(device: d),
+          onLaunchApp: (app) => _connect(
+            device,
+            overrideAppId: app.id,
+            overrideAppName: app.title,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteDevice(Device device) async {
@@ -886,6 +1025,21 @@ class _HomeScreenState extends State<HomeScreen> {
       final content = switch (_tab) {
         _HomeTab.connect => _connectionPage(windows),
         _HomeTab.host => const ThisComputerScreen(embedded: true),
+        _HomeTab.assist => QuickConnectTab(
+            devices: _devices,
+            statuses: {
+              for (final entry in _status.entries)
+                entry.key: entry.value.status,
+            },
+            responseTimes: {
+              for (final entry in _status.entries)
+                entry.key: entry.value.elapsed,
+            },
+            previews: _previews,
+            connectingId: _connectingId,
+            onQuickConnect: _handleQuickConnect,
+            onOpenDevice: _openMobileDeviceDetail,
+          ),
         _HomeTab.settings => SetupChecklistScreen(
             embedded: true,
             showTitle: wide,
@@ -893,14 +1047,20 @@ class _HomeScreenState extends State<HomeScreen> {
             onAddMeshPeer: Platform.isAndroid ? _addMeshPeer : null,
           ),
       };
+      const mobileTabs = [
+        _HomeTab.connect,
+        _HomeTab.assist,
+        _HomeTab.settings,
+      ];
       return Scaffold(
         appBar: wide
             ? null
             : AppBar(
                 title: Text(switch (_tab) {
-                  _HomeTab.connect => '强哥远程',
+                  _HomeTab.connect => windows ? '强哥远程' : '可控设备',
                   _HomeTab.host => '让别人连接我',
-                  _HomeTab.settings => '连接设置',
+                  _HomeTab.assist => '远程协助',
+                  _HomeTab.settings => windows ? '连接设置' : '我的',
                 }),
                 actions: _tab == _HomeTab.connect
                     ? [
@@ -920,21 +1080,37 @@ class _HomeScreenState extends State<HomeScreen> {
                     border: Border(top: BorderSide(color: theme.divider))),
                 child: NavigationBar(
                   selectedIndex: windows
-                      ? _tab.index
-                      : (_tab == _HomeTab.settings ? 1 : 0),
+                      ? (_tab == _HomeTab.assist ? 0 : _tab.index)
+                      : mobileTabs.indexOf(_tab).clamp(0, 2),
                   onDestinationSelected: (index) => _selectTab(windows
-                      ? _HomeTab.values[index]
-                      : [_HomeTab.connect, _HomeTab.settings][index]),
-                  destinations: [
-                    const NavigationDestination(
-                        icon: Icon(Icons.desktop_windows_outlined),
-                        label: '连接电脑'),
-                    if (windows)
-                      const NavigationDestination(
-                          icon: Icon(Icons.share_outlined), label: '让别人连接我'),
-                    const NavigationDestination(
-                        icon: Icon(Icons.settings_outlined), label: '连接设置'),
-                  ],
+                      ? [_HomeTab.connect, _HomeTab.host, _HomeTab.settings][index]
+                      : mobileTabs[index]),
+                  destinations: windows
+                      ? const [
+                          NavigationDestination(
+                              icon: Icon(Icons.desktop_windows_outlined),
+                              label: '连接电脑'),
+                          NavigationDestination(
+                              icon: Icon(Icons.share_outlined),
+                              label: '让别人连接我'),
+                          NavigationDestination(
+                              icon: Icon(Icons.settings_outlined),
+                              label: '连接设置'),
+                        ]
+                      : const [
+                          NavigationDestination(
+                              icon: Icon(Icons.devices_outlined),
+                              selectedIcon: Icon(Icons.devices),
+                              label: '我的设备'),
+                          NavigationDestination(
+                              icon: Icon(Icons.hub_outlined),
+                              selectedIcon: Icon(Icons.hub),
+                              label: '快速连接'),
+                          NavigationDestination(
+                              icon: Icon(Icons.person_outline),
+                              selectedIcon: Icon(Icons.person),
+                              label: '我的'),
+                        ],
                 ),
               ),
         body: wide
@@ -1166,9 +1342,39 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 16),
                   _presetBar(),
                   const SizedBox(height: 20),
-                ] else if (Platform.isAndroid) ...[
-                  _presetBar(),
-                  const SizedBox(height: 14),
+                ] else if (_connectStage != null) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: theme.accent.withOpacity(.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: theme.accent.withOpacity(.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox.square(
+                          dimension: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: theme.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _connectStage!,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: theme.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
                 if (_loading)
                   const Padding(
@@ -1176,6 +1382,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: Center(child: CircularProgressIndicator()))
                 else if (_devices.isEmpty)
                   _emptyState(windows, theme)
+                else if (!windows)
+                  _mobileDeviceSections(theme)
                 else
                   LayoutBuilder(builder: (context, constraints) {
                     final columns = windows
@@ -1271,6 +1479,98 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _mobileDeviceSections(LuluTheme theme) {
+    final partitions = DeviceCatalogPresenter.partition(
+      _devices,
+      {for (final entry in _status.entries) entry.key: entry.value.status},
+    );
+
+    Widget sectionHeader({
+      required String title,
+      required int count,
+      required bool expanded,
+      required VoidCallback onToggle,
+    }) =>
+        InkWell(
+          onTap: onToggle,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$title $count',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: theme.muted,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: theme.muted,
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (partitions.online.isNotEmpty) ...[
+          sectionHeader(
+            title: '在线设备',
+            count: partitions.online.length,
+            expanded: _onlineExpanded,
+            onToggle: () => setState(() => _onlineExpanded = !_onlineExpanded),
+          ),
+          if (_onlineExpanded)
+            for (final device in partitions.online) ...[
+              MobileDeviceTile(
+                key: ValueKey('mobile-${device.id}'),
+                device: device,
+                status: _status[device.id]?.status,
+                responseTime: _status[device.id]?.elapsed,
+                previewFile: _previews[device.id],
+                connecting: _connectingId == device.id,
+                onTap: () => _openMobileDeviceDetail(device),
+              ),
+              const SizedBox(height: 10),
+            ],
+          const SizedBox(height: 8),
+        ],
+        if (partitions.offline.isNotEmpty) ...[
+          sectionHeader(
+            title: '离线设备',
+            count: partitions.offline.length,
+            expanded: _offlineExpanded,
+            onToggle: () =>
+                setState(() => _offlineExpanded = !_offlineExpanded),
+          ),
+          if (_offlineExpanded)
+            for (final device in partitions.offline) ...[
+              MobileDeviceTile(
+                key: ValueKey('mobile-${device.id}'),
+                device: device,
+                status: _status[device.id]?.status,
+                responseTime: _status[device.id]?.elapsed,
+                previewFile: _previews[device.id],
+                connecting: _connectingId == device.id,
+                onTap: () => _openMobileDeviceDetail(device),
+              ),
+              const SizedBox(height: 10),
+            ],
+        ],
+      ],
+    );
+  }
+
   Widget _emptyState(bool windows, LuluTheme theme) => Align(
         alignment: windows ? Alignment.centerLeft : Alignment.center,
         child: ConstrainedBox(
@@ -1351,19 +1651,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const Divider(),
         ],
-        if (windows) ...[
-          Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text('串流偏好',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    _presetBar(),
-                  ])),
-          const Divider(),
-        ],
+        Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('默认串流画质与码率',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  _presetBar(),
+                ])),
+        const Divider(),
         Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(children: [

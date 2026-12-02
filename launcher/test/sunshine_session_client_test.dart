@@ -265,4 +265,60 @@ void main() {
 
     expect(paths, ['/serverinfo', '/cancel', '/launch']);
   });
+
+  test('fetchAppList parses Sunshine /applist entries and startOrResume emits stage progress',
+      () async {
+    final stages = <String>[];
+    final pairedDevice = device.copyWith(paired: true, appId: 881448767);
+    final client = SunshineSessionClient(random: Random(21));
+
+    final apps = await client.fetchAppList(
+      device: pairedDevice,
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async => XmlDocument.parse(
+          '<root status_code="200"><HttpsPort>47984</HttpsPort></root>'),
+      tlsFetcherOverride: (uri) async {
+        expect(uri.path, '/applist');
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<App><AppTitle>Desktop</AppTitle><ID>881448767</ID></App>'
+          '<App><AppTitle>Steam Big Picture</AppTitle><ID>102030</ID></App>'
+          '</root>',
+        );
+      },
+    );
+    expect(apps.length, 2);
+    expect(apps[0].title, 'Desktop');
+    expect(apps[1].id, 102030);
+
+    final session = await client.startOrResume(
+      device: pairedDevice,
+      preset: QualityPreset.office1080,
+      overrideAppId: 102030,
+      overrideAppName: 'Steam Big Picture',
+      onStage: stages.add,
+      retryDelay: Duration.zero,
+      plainFetcherOverride: (_) async => XmlDocument.parse(
+          '<root status_code="200"><HttpsPort>47984</HttpsPort></root>'),
+      tlsFetcherOverride: (uri) async {
+        if (uri.path == '/serverinfo') {
+          return XmlDocument.parse(
+            '<root status_code="200">'
+            '<PairStatus>1</PairStatus>'
+            '<appversion>7.1.431.-1</appversion>'
+            '<currentgame>0</currentgame>'
+            '</root>',
+          );
+        }
+        expect(uri.queryParameters['appid'], '102030');
+        return XmlDocument.parse(
+          '<root status_code="200">'
+          '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
+          '</root>',
+        );
+      },
+    );
+    expect(session.appId, 102030);
+    expect(stages, isNotEmpty);
+  });
 }
