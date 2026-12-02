@@ -9,6 +9,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +22,8 @@
 
 static JavaVM* g_vm = NULL;
 static pthread_mutex_t g_callback_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_video_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_audio_lock = PTHREAD_MUTEX_INITIALIZER;
 static jobject g_bridge_callbacks = NULL;
 
 // Cached Java method IDs on com.lulu.remote.stream.MoonlightBridge$NativeCallbacks
@@ -227,9 +230,11 @@ static void dr_stop(void) {
 }
 
 static void dr_cleanup(void) {
+    pthread_mutex_lock(&g_video_lock);
     free(g_video_scratch);
     g_video_scratch = NULL;
     g_video_scratch_cap = 0;
+    pthread_mutex_unlock(&g_video_lock);
 
     bool attached = false;
     JNIEnv* env = attach_current_thread(&attached);
@@ -248,11 +253,15 @@ static int dr_submit_decode_unit(PDECODE_UNIT decodeUnit) {
         return DR_OK;
     }
 
+    pthread_mutex_lock(&g_video_lock);
     size_t needed = (size_t)decodeUnit->fullLength;
     if (needed > g_video_scratch_cap) {
         size_t next_cap = needed + 65536;
         uint8_t* grown = (uint8_t*)realloc(g_video_scratch, next_cap);
-        if (!grown) return DR_NEED_IDR;
+        if (!grown) {
+            pthread_mutex_unlock(&g_video_lock);
+            return DR_NEED_IDR;
+        }
         g_video_scratch = grown;
         g_video_scratch_cap = next_cap;
     }
@@ -267,13 +276,17 @@ static int dr_submit_decode_unit(PDECODE_UNIT decodeUnit) {
 
     bool attached = false;
     JNIEnv* env = attach_current_thread(&attached);
-    if (!env) return DR_NEED_IDR;
+    if (!env) {
+        pthread_mutex_unlock(&g_video_lock);
+        return DR_NEED_IDR;
+    }
     int result = DR_OK;
     jobject cb = acquire_callbacks_ref(env);
     if (cb && g_mid_video_submit) {
         jbyteArray array = (*env)->NewByteArray(env, (jsize)offset);
         if (array != NULL) {
             (*env)->SetByteArrayRegion(env, array, 0, (jsize)offset, (const jbyte*)g_video_scratch);
+            pthread_mutex_unlock(&g_video_lock);
             result = (*env)->CallIntMethod(
                 env,
                 cb,
@@ -288,9 +301,12 @@ static int dr_submit_decode_unit(PDECODE_UNIT decodeUnit) {
             clear_exception(env, "videoSubmitDecodeUnit");
             (*env)->DeleteLocalRef(env, array);
         } else {
+            pthread_mutex_unlock(&g_video_lock);
             result = DR_NEED_IDR;
         }
         (*env)->DeleteLocalRef(env, cb);
+    } else {
+        pthread_mutex_unlock(&g_video_lock);
     }
     detach_if_needed(attached);
     return result;
@@ -374,6 +390,7 @@ static void ar_stop(void) {
 }
 
 static void ar_cleanup(void) {
+    pthread_mutex_lock(&g_audio_lock);
     if (g_opus_decoder) {
         opus_multistream_decoder_destroy(g_opus_decoder);
         g_opus_decoder = NULL;
@@ -381,6 +398,7 @@ static void ar_cleanup(void) {
     free(g_pcm_buffer);
     g_pcm_buffer = NULL;
     g_pcm_capacity_samples = 0;
+    pthread_mutex_unlock(&g_audio_lock);
 
     bool attached = false;
     JNIEnv* env = attach_current_thread(&attached);
@@ -395,7 +413,11 @@ static void ar_cleanup(void) {
 }
 
 static void ar_decode_and_play(char* sampleData, int sampleLength) {
-    if (!g_opus_decoder || !g_pcm_buffer) return;
+    pthread_mutex_lock(&g_audio_lock);
+    if (!g_opus_decoder || !g_pcm_buffer) {
+        pthread_mutex_unlock(&g_audio_lock);
+        return;
+    }
     int max_frame_size = g_pcm_capacity_samples / (g_opus_channels > 0 ? g_opus_channels : 2);
     int decoded = opus_multistream_decode(
         g_opus_decoder,
@@ -405,24 +427,45 @@ static void ar_decode_and_play(char* sampleData, int sampleLength) {
         max_frame_size,
         0
     );
-    if (decoded <= 0) return;
+    if (decoded <= 0) {
+        pthread_mutex_unlock(&g_audio_lock);
+        return;
+    }
 
     int total_shorts = decoded * g_opus_channels;
     bool attached = false;
     JNIEnv* env = attach_current_thread(&attached);
-    if (!env) return;
+    if (!env) {
+        pthread_mutex_unlock(&g_audio_lock);
+        return;
+    }
     jobject cb = acquire_callbacks_ref(env);
     if (cb && g_mid_audio_play) {
         jshortArray pcm = (*env)->NewShortArray(env, total_shorts);
         if (pcm != NULL) {
             (*env)->SetShortArrayRegion(env, pcm, 0, total_shorts, (const jshort*)g_pcm_buffer);
+            pthread_mutex_unlock(&g_audio_lock);
             (*env)->CallVoidMethod(env, cb, g_mid_audio_play, pcm, total_shorts);
             clear_exception(env, "audioPlay");
             (*env)->DeleteLocalRef(env, pcm);
+        } else {
+            pthread_mutex_unlock(&g_audio_lock);
         }
         (*env)->DeleteLocalRef(env, cb);
+    } else {
+        pthread_mutex_unlock(&g_audio_lock);
     }
     detach_if_needed(attached);
+}
+
+static bool is_direct_lan_ipv4(const char* addr) {
+    if (!addr) return false;
+    unsigned int a = 0, b = 0, c = 0, d = 0;
+    if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return false;
+    if (a == 192 && b == 168) return true;
+    if (a == 10) return true;
+    if (a == 172 && b >= 16 && b <= 31) return true;
+    return false;
 }
 
 // --- JNI lifecycle & exports -----------------------------------------------
@@ -517,8 +560,12 @@ Java_com_lulu_remote_stream_MoonlightBridge_nativeStartConnection(
     streamConfig.height = height;
     streamConfig.fps = fps;
     streamConfig.bitrate = bitrateKbps;
-    streamConfig.packetSize = packetSize > 0 ? packetSize : 1024;
-    streamConfig.streamingRemotely = STREAM_CFG_AUTO;
+    bool directLan = is_direct_lan_ipv4(address);
+    streamConfig.packetSize = directLan ? 1392 : (packetSize > 0 ? packetSize : 1024);
+    // Explicitly force STREAM_CFG_REMOTE on Tailscale/CGNAT (100.64.x.x) and WAN
+    // routes so Sunshine/Moonlight enables remote FEC recovery & pacing instead
+    // of misclassifying 100.64.x.x as a lossless Gigabit LAN.
+    streamConfig.streamingRemotely = directLan ? STREAM_CFG_LOCAL : STREAM_CFG_REMOTE;
     streamConfig.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
     streamConfig.supportedVideoFormats = supportedVideoFormats;
     streamConfig.clientRefreshRateX100 = clientRefreshRateX100 > 0 ? clientRefreshRateX100 : (fps * 100);

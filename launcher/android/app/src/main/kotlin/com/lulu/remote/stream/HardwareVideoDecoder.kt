@@ -98,9 +98,10 @@ class HardwareVideoDecoder(
 
     private val lock = Any()
     @Volatile private var surface: Surface? = null
-    private var codec: MediaCodec? = null
+    @Volatile private var codec: MediaCodec? = null
     private var drainThread: Thread? = null
     private val running = AtomicBoolean(false)
+    private val codecActive = AtomicBoolean(false)
     private val firstFrameDelivered = AtomicBoolean(false)
 
     @Volatile var activeCodecName: String = ""
@@ -126,12 +127,19 @@ class HardwareVideoDecoder(
         var needsIdr = false
         synchronized(lock) {
             surface = newSurface
+            if (newSurface == null || !newSurface.isValid) {
+                // Android SurfaceHolder.surfaceDestroyed requires all rendering onto the
+                // Surface to stop BEFORE returning; releasing MediaCodec here prevents
+                // native MediaCodec2 SIGABRT crashes on Xiaomi/Qualcomm HALs on disconnect.
+                releaseCodecLocked()
+                return
+            }
             val currentCodec = codec
-            if (currentCodec != null && newSurface != null && newSurface.isValid && running.get()) {
+            if (currentCodec != null && running.get()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     try {
                         currentCodec.setOutputSurface(newSurface)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         Log.w(TAG, "setOutputSurface failed, reconfiguring decoder", e)
                         recreateCodecLocked()
                     }
@@ -140,7 +148,7 @@ class HardwareVideoDecoder(
                     recreateCodecLocked()
                     needsIdr = true
                 }
-            } else if (currentCodec == null && newSurface != null && newSurface.isValid && running.get()) {
+            } else if (currentCodec == null && running.get()) {
                 recreateCodecLocked()
                 needsIdr = true
             }
@@ -193,40 +201,46 @@ class HardwareVideoDecoder(
         presentationTimeUs: Long
     ): Int {
         if (!running.get()) return MoonlightBridge.DR_OK
-        val active = synchronized(lock) {
-            if (codec == null && surface != null && surface!!.isValid) {
+        synchronized(lock) {
+            if (!running.get()) return MoonlightBridge.DR_OK
+            val targetSurface = surface
+            if (targetSurface == null || !targetSurface.isValid) {
+                return MoonlightBridge.DR_NEED_IDR
+            }
+            if (codec == null) {
                 recreateCodecLocked()
             }
-            codec
-        } ?: return MoonlightBridge.DR_NEED_IDR
-
-        return try {
-            val inputIndex = active.dequeueInputBuffer(10_000)
-            if (inputIndex < 0) {
-                return MoonlightBridge.DR_NEED_IDR
+            val active = codec ?: return MoonlightBridge.DR_NEED_IDR
+            return try {
+                val inputIndex = active.dequeueInputBuffer(2_000)
+                if (inputIndex < 0) {
+                    return MoonlightBridge.DR_NEED_IDR
+                }
+                val inputBuffer = active.getInputBuffer(inputIndex)
+                    ?: return MoonlightBridge.DR_NEED_IDR
+                inputBuffer.clear()
+                if (inputBuffer.remaining() < length) {
+                    active.queueInputBuffer(inputIndex, 0, 0, 0, 0)
+                    return MoonlightBridge.DR_NEED_IDR
+                }
+                inputBuffer.put(data, 0, length)
+                val flags = if (frameType == MoonlightBridge.FRAME_TYPE_IDR) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else {
+                    0
+                }
+                val enqueueTimeUs = SystemClock.elapsedRealtimeNanos() / 1000L
+                active.queueInputBuffer(inputIndex, 0, length, enqueueTimeUs, flags)
+                MoonlightBridge.DR_OK
+            } catch (t: Throwable) {
+                Log.w(TAG, "Decoder state lost on submit, requesting IDR", t)
+                if (running.get() && surface?.isValid == true) {
+                    recreateCodecLocked()
+                } else {
+                    releaseCodecLocked()
+                }
+                MoonlightBridge.DR_NEED_IDR
             }
-            val inputBuffer = active.getInputBuffer(inputIndex)
-                ?: return MoonlightBridge.DR_NEED_IDR
-            inputBuffer.clear()
-            if (inputBuffer.remaining() < length) {
-                active.queueInputBuffer(inputIndex, 0, 0, 0, 0)
-                return MoonlightBridge.DR_NEED_IDR
-            }
-            inputBuffer.put(data, 0, length)
-            val flags = if (frameType == MoonlightBridge.FRAME_TYPE_IDR) {
-                MediaCodec.BUFFER_FLAG_KEY_FRAME
-            } else {
-                0
-            }
-            val enqueueTimeUs = SystemClock.elapsedRealtimeNanos() / 1000L
-            active.queueInputBuffer(inputIndex, 0, length, enqueueTimeUs, flags)
-            MoonlightBridge.DR_OK
-        } catch (e: IllegalStateException) {
-            Log.w(TAG, "Decoder state lost on submit, requesting IDR", e)
-            synchronized(lock) {
-                if (running.get()) recreateCodecLocked()
-            }
-            MoonlightBridge.DR_NEED_IDR
         }
     }
 
@@ -252,12 +266,13 @@ class HardwareVideoDecoder(
             instance.configure(format, targetSurface, null, 0)
             instance.start()
             codec = instance
+            codecActive.set(true)
             drainThread = Thread({ drainLoop(instance) }, "LuluVideoDrain").apply {
                 priority = Thread.MAX_PRIORITY
                 start()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize hardware video decoder for $mime", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize hardware video decoder for $mime", t)
             releaseCodecLocked()
         }
     }
@@ -278,9 +293,18 @@ class HardwareVideoDecoder(
 
     private fun drainLoop(instance: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        while (running.get() && codec === instance) {
+        while (running.get() && codecActive.get() && codec === instance) {
             try {
-                val outIndex = instance.dequeueOutputBuffer(info, 16_000)
+                val outIndex = instance.dequeueOutputBuffer(info, 8_000)
+                if (!running.get() || !codecActive.get() || codec !== instance) {
+                    if (outIndex >= 0) {
+                        try {
+                            instance.releaseOutputBuffer(outIndex, false)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    break
+                }
                 when {
                     outIndex >= 0 -> {
                         val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
@@ -288,8 +312,9 @@ class HardwareVideoDecoder(
                         if (latencyMs in 0.0..500.0) {
                             lastDecodeLatencyMs = latencyMs
                         }
-                        instance.releaseOutputBuffer(outIndex, true)
-                        recordFrameRendered()
+                        val render = surface?.isValid == true
+                        instance.releaseOutputBuffer(outIndex, render)
+                        if (render) recordFrameRendered()
                     }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val fmt = instance.outputFormat
@@ -302,7 +327,7 @@ class HardwareVideoDecoder(
                         }
                     }
                 }
-            } catch (_: IllegalStateException) {
+            } catch (_: Throwable) {
                 break
             }
         }
@@ -323,24 +348,28 @@ class HardwareVideoDecoder(
     }
 
     private fun releaseCodecLocked() {
+        // Stop drain loop FIRST and wait for it to exit BEFORE calling codec.stop()/release()
+        // so MediaCodec2 HAL never observes concurrent dequeue/render + release.
+        codecActive.set(false)
         val oldCodec = codec
         codec = null
         val oldThread = drainThread
         drainThread = null
+        if (oldThread != null && oldThread !== Thread.currentThread()) {
+            oldThread.interrupt()
+            try {
+                oldThread.join(450)
+            } catch (_: InterruptedException) {
+            }
+        }
         if (oldCodec != null) {
             try {
                 oldCodec.stop()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 oldCodec.release()
-            } catch (_: Exception) {
-            }
-        }
-        if (oldThread != null && oldThread !== Thread.currentThread()) {
-            try {
-                oldThread.join(300)
-            } catch (_: InterruptedException) {
+            } catch (_: Throwable) {
             }
         }
     }

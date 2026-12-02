@@ -1389,12 +1389,18 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         isAutoReconnect: Boolean = false
     ) {
         if (!stopping.compareAndSet(false, true)) return
+        connected = false
         mainHandler.removeCallbacks(statsTicker)
         mainHandler.removeCallbacks(hideQuickUnlockRunnable)
         releaseAllHeldKeys()
         streamView.releaseAllInputs()
         gamepadMapper.releaseAll()
         stopMicPassthrough()
+        // Stop hardware decoder & audio track synchronously BEFORE tearing down the
+        // native connection or finishing the Activity so MediaCodec never touches a
+        // destroyed Surface.
+        videoDecoder.stop()
+        audioRenderer.stop()
         unlockSecret = null
         hostControl = null
         StreamForegroundService.stop(this)
@@ -1417,6 +1423,17 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
         }
         setResult(if (errorMessage == null) RESULT_OK else RESULT_CANCELED, resultIntent)
 
+        // Wait for nativeStopConnection() to complete (bounded by 2.2s safety timer)
+        // BEFORE calling finish(), guaranteeing the next reconnect Activity never races
+        // against global moonlight-common-c teardown.
+        val finishedOnce = AtomicBoolean(false)
+        val finishNow = Runnable {
+            if (finishedOnce.compareAndSet(false, true) && !isFinishing && !isDestroyed) {
+                finish()
+            }
+        }
+        mainHandler.postDelayed(finishNow, 2200L)
+
         Thread({
             synchronized(MoonlightBridge.sessionLock) {
                 try {
@@ -1425,20 +1442,23 @@ class StreamActivity : Activity(), MoonlightBridge.NativeCallbacks, InputManager
                 } catch (_: Throwable) {
                 }
             }
+            mainHandler.removeCallbacks(finishNow)
+            mainHandler.post(finishNow)
         }, "LuluMoonlightStop").start()
-
-        if (!isFinishing) finish()
     }
 
     override fun onDestroy() {
         stopMicPassthrough()
+        videoDecoder.stop()
+        audioRenderer.stop()
         unlockSecret = null
         hostControl = null
         inputManager?.unregisterInputDeviceListener(this)
         inputManager = null
         mainHandler.removeCallbacks(statsTicker)
-        StreamForegroundService.stop(this)
+        mainHandler.removeCallbacks(hideQuickUnlockRunnable)
         if (stopping.compareAndSet(false, true)) {
+            StreamForegroundService.stop(this)
             Thread({
                 synchronized(MoonlightBridge.sessionLock) {
                     try {
