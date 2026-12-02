@@ -68,7 +68,9 @@ if ($TestClientInstaller) {
         if ($code -ne 0) { throw "Client installer returned $code. See $log" }
         foreach ($relativePath in @('lulu_remote.exe',
             'vendor/moonlight/Moonlight.exe', 'vendor/MoonlightSetup-6.2.0.exe',
-            'vendor/easytier/easytier-core.exe', 'vendor/easytier/easytier-cli.exe')) {
+            'vendor/easytier/easytier-core.exe', 'vendor/easytier/easytier-cli.exe',
+            'vendor/easytier/wintun.dll', 'vendor/easytier/Packet.dll',
+            'vendor/easytier/WinDivert64.sys')) {
             if (!(Test-Path -LiteralPath (Join-Path $target $relativePath) -PathType Leaf)) {
                 throw "Missing $relativePath after client installation. See $log"
             }

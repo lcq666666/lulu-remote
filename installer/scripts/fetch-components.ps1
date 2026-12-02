@@ -1,4 +1,4 @@
-# fetch-components.ps1 — CI build step for LULU Remote.
+﻿# fetch-components.ps1 — CI build step for LULU Remote.
 # Run on the Windows CI runner BEFORE Inno Setup, from the repo root:
 #   powershell -ExecutionPolicy Bypass -File installer\scripts\fetch-components.ps1
 #
@@ -145,7 +145,7 @@ Expand-Archive -LiteralPath $easyTierZip -DestinationPath $easyTierStage -Force
 $easyTierDir = Join-Path $VendorDir 'easytier'
 if (Test-Path $easyTierDir) { Remove-Item $easyTierDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $easyTierDir | Out-Null
-foreach ($bin in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll')) {
+foreach ($bin in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll', 'Packet.dll', 'WinDivert64.sys')) {
     $found = @(Get-ChildItem -LiteralPath $easyTierStage -Filter $bin -File -Recurse)
     if ($found.Count -lt 1) { throw "Missing $bin inside EasyTier archive." }
     Copy-Item -LiteralPath $found[0].FullName -Destination (Join-Path $easyTierDir $bin) -Force

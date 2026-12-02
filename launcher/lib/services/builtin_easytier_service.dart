@@ -512,12 +512,29 @@ class BuiltInEasyTierService {
     for (final dir in candidates) {
       final core = File('$dir\\easytier-core.exe');
       final cli = File('$dir\\easytier-cli.exe');
-      if (core.existsSync() && cli.existsSync()) {
+      final packet = File('$dir\\Packet.dll');
+      final wintun = File('$dir\\wintun.dll');
+      if (core.existsSync() &&
+          cli.existsSync() &&
+          packet.existsSync() &&
+          wintun.existsSync()) {
         return (core: core.path, cli: cli.path);
       }
     }
     return null;
   }
+
+  static Future<bool> _isWindowsElevated() async {
+    try {
+      final res = await Process.run('net', ['session'])
+          .timeout(const Duration(seconds: 2));
+      return res.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String _psQuote(String value) => "'${value.replaceAll("'", "''")}'";
 
   Future<BuiltInEasyTierStatus> _windowsStatus() async {
     final bins = locateWindowsBinaries();
@@ -596,6 +613,50 @@ class BuiltInEasyTierService {
     _windowsActiveRoom = networkName;
 
     try {
+      final elevated = await _isWindowsElevated();
+      if (!elevated) {
+        // Auto-request a single Windows UAC prompt for easytier-core.exe so the
+        // user does not need to restart LULU Remote as Administrator.
+        final workDir = File(bins.core).parent.path;
+        final psCmd = 'Start-Process -FilePath ${_psQuote(bins.core)} '
+            '-ArgumentList @(\'-c\', ${_psQuote(configFile.path)}) '
+            '-WorkingDirectory ${_psQuote(workDir)} '
+            '-Verb RunAs -WindowStyle Hidden';
+        final uacRes = await Process.run(
+          'powershell',
+          ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd],
+        ).timeout(const Duration(seconds: 25));
+        if (uacRes.exitCode != 0) {
+          return BuiltInEasyTierStatus(
+            available: true,
+            running: false,
+            vpnActive: false,
+            selfIp: '',
+            selfHostname: hostname,
+            networkName: networkName,
+            peers: const [],
+            error: '已取消管理员授权，创建虚拟网卡需要点一次「是」允许 EasyTier 运行。',
+          );
+        }
+        for (var i = 0; i < 24; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          final snap = await _windowsStatus();
+          if (snap.isConnected) return snap;
+        }
+        final latest = await _windowsStatus();
+        if (latest.isConnected) return latest;
+        return BuiltInEasyTierStatus(
+          available: true,
+          running: false,
+          vpnActive: false,
+          selfIp: '',
+          selfHostname: hostname,
+          networkName: networkName,
+          peers: const [],
+          error: '已请求启动 EasyTier，但 12 秒内未获取到虚拟 IP，请检查网络或点击「刷新节点」。',
+        );
+      }
+
       final proc = await Process.start(
         bins.core,
         ['-c', configFile.path],
@@ -676,6 +737,29 @@ class BuiltInEasyTierService {
     if (proc != null) {
       try {
         proc.kill();
+      } catch (_) {}
+    } else {
+      // Stop an elevated easytier-core.exe if running.
+      try {
+        final running = await _windowsStatus();
+        if (running.isConnected || running.running) {
+          final killRes = await Process.run(
+            'taskkill',
+            ['/IM', 'easytier-core.exe', '/F'],
+          ).timeout(const Duration(seconds: 3));
+          if (killRes.exitCode != 0) {
+            await Process.run(
+              'powershell',
+              [
+                '-NoProfile',
+                '-WindowStyle',
+                'Hidden',
+                '-Command',
+                "Start-Process -FilePath 'taskkill.exe' -ArgumentList '/IM','easytier-core.exe','/F' -Verb RunAs -WindowStyle Hidden -Wait",
+              ],
+            ).timeout(const Duration(seconds: 15));
+          }
+        }
       } catch (_) {}
     }
     _windowsActiveRoom = '';

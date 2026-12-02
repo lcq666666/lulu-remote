@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+﻿# SPDX-License-Identifier: GPL-3.0-only
 <#
 .SYNOPSIS
   Download (if missing, SHA-256 verified) and launch EasyTier v2.6.4 on Windows
@@ -89,7 +89,7 @@ if (-not (Test-Path $CoreExe) -or -not (Test-Path $CliExe)) {
     Expand-Archive -Path $ZipPath -DestinationPath $ExtractTmp -Force
 
     Get-ChildItem -Path $ExtractTmp -Recurse -File | Where-Object {
-        $_.Name -in @("easytier-core.exe", "easytier-cli.exe", "wintun.dll", "LICENSE")
+        $_.Name -in @("easytier-core.exe", "easytier-cli.exe", "wintun.dll", "Packet.dll", "WinDivert64.sys", "LICENSE")
     } | ForEach-Object {
         Copy-Item $_.FullName -Destination (Join-Path $InstallDir $_.Name) -Force
     }
