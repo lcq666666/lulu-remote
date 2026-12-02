@@ -389,8 +389,8 @@ class _BuiltInEasyTierCardState extends State<BuiltInEasyTierCard>
                     autocorrect: false,
                     decoration: const InputDecoration(
                       labelText: '自定义引导 / 中继节点（可选，逗号分隔）',
-                      hintText: '留空默认使用 tcp/udp://public.easytier.cn:11010',
-                      helperText: '如有自建国内轻量云 EasyTier 节点可填 tcp://你的IP:11010',
+                      hintText: '留空默认使用内置 443 加密引导池 + 自动 P2P 打洞',
+                      helperText: '如有自建轻量云节点可填 tcp://你的IP:11010 或 wss://域名',
                       isDense: true,
                     ),
                   ),

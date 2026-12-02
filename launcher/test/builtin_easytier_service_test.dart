@@ -45,7 +45,7 @@ void main() {
       expect(BuiltInEasyTierService.validateCustomPeers(''), isNull);
       expect(
         BuiltInEasyTierService.validateCustomPeers(
-          'tcp://public.easytier.cn:11010, 47.96.1.2:11010',
+          'wss://ouret.ccwu.cc, tcp://public.easytier.top:11010, 47.96.1.2:11010',
         ),
         isNull,
       );
@@ -59,7 +59,7 @@ void main() {
       );
     });
 
-    test('builds EasyTier TOML with China public defaults and IPv6/P2P flags', () {
+    test('builds EasyTier TOML with deterministic 10.126/16 IP, wss default and P2P flags', () {
       final toml = BuiltInEasyTierService.buildToml(
         networkName: 'qiangge-home',
         networkSecret: 'pass"123',
@@ -67,18 +67,22 @@ void main() {
       );
       expect(toml, contains('network_name = "qiangge-home"'));
       expect(toml, contains(r'network_secret = "pass\"123"'));
-      expect(toml, contains('uri = "tcp://public.easytier.cn:11010"'));
+      expect(RegExp(r'ipv4 = "10\.126\.\d+\.\d+/16"').hasMatch(toml), isTrue);
+      expect(toml, contains('dhcp = false'));
+      expect(toml, contains('uri = "wss://ouret.ccwu.cc"'));
       expect(toml, contains('latency_first = true'));
+      expect(toml, contains('bind_device = false'));
       expect(toml, contains('disable_ipv6 = false'));
       expect(toml, contains('disable_sym_hole_punching = false'));
       expect(toml, contains('mtu = 1360'));
     });
 
     test('parses Windows easytier-cli JSON node + peer outputs cleanly', () {
-      const nodeJson = '{"hostname":"chiqiangli","ipv4_addr":"10.126.126.1/24","network_name":"qiangge-home"}';
+      const nodeJson = '{"hostname":"chiqiangli","ipv4_addr":"10.126.42.1/16","config":"network_name = \\"qiangge-home\\"\\n"}';
       const peerJson = '['
-          '{"hostname":"xiaomi-14","ipv4":"10.126.126.2","cost":"p2p","lat_ms":"16.4","tunnel_proto":"udp"},'
-          '{"hostname":"office-pc","ipv4":"10.126.126.3","cost":"relay","lat_ms":"47.2","tunnel_proto":"tcp"}'
+          '{"hostname":"easytier-cf-relay","ipv4":"","cost":"p2p","lat_ms":"480.0","tunnel_proto":"wss"},'
+          '{"hostname":"xiaomi-14","ipv4":"10.126.42.2","cost":"p2p","lat_ms":"16.4","tunnel_proto":"udp,udp6"},'
+          '{"hostname":"office-pc","ipv4":"10.126.42.3","cost":"relay(2)","lat_ms":"47.2","tunnel_proto":"tcp"}'
           ']';
 
       final status = BuiltInEasyTierService.parseWindowsCliOutputs(
@@ -87,7 +91,7 @@ void main() {
       );
       expect(status.available, isTrue);
       expect(status.isConnected, isTrue);
-      expect(status.selfIp, '10.126.126.1');
+      expect(status.selfIp, '10.126.42.1');
       expect(status.networkName, 'qiangge-home');
       expect(status.sortedPeers.length, 2);
       expect(status.sortedPeers.first.hostname, 'xiaomi-14');

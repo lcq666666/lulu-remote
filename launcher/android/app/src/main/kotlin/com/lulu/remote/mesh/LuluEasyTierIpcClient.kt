@@ -108,18 +108,22 @@ object LuluEasyTierIpcClient {
     }
 
     /**
-     * Checks whether `libeasytier_android_jni.so` is packaged in this APK
-     * WITHOUT loading it into the Flutter UI process.
+     * Checks whether BOTH `libeasytier_ffi.so` and `libeasytier_android_jni.so`
+     * are packaged in this APK WITHOUT loading them into the Flutter UI process.
      */
     fun isPackaged(context: Context): Boolean {
         return try {
             val nativeDir = context.applicationInfo.nativeLibraryDir
-            if (!nativeDir.isNullOrEmpty() && File(nativeDir, "libeasytier_android_jni.so").exists()) {
+            if (!nativeDir.isNullOrEmpty() &&
+                File(nativeDir, "libeasytier_ffi.so").exists() &&
+                File(nativeDir, "libeasytier_android_jni.so").exists()
+            ) {
                 return true
             }
             val cl = LuluEasyTierIpcClient::class.java.classLoader
             if (cl is BaseDexClassLoader) {
-                cl.findLibrary("easytier_android_jni") != null
+                cl.findLibrary("easytier_ffi") != null &&
+                    cl.findLibrary("easytier_android_jni") != null
             } else {
                 false
             }

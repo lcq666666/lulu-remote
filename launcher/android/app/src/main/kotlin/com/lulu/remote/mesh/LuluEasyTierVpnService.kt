@@ -235,14 +235,19 @@ class LuluEasyTierVpnService : VpnService() {
         }
 
         // Validate config before tearing down any existing tunnel.
-        if (EasyTierJNI.parseConfig(toml) != 0) {
-            val nativeErr = safeLastError() ?: "TOML 配置校验失败"
+        // Note: EasyTier Rust JNI throws RuntimeException on error in addition to returning -1.
+        val parseErr: String? = try {
+            if (EasyTierJNI.parseConfig(toml) != 0) safeLastError() ?: "TOML 配置校验失败" else null
+        } catch (t: Throwable) {
+            t.message ?: safeLastError() ?: "TOML 配置校验异常"
+        }
+        if (parseErr != null) {
             return EasyTierStatusParser.Snapshot(
                 available = true,
                 running = false,
                 vpnActive = vpnInterface != null,
                 networkName = currentNetworkName,
-                error = "EasyTier 配置无效：$nativeErr",
+                error = "EasyTier 配置无效：$parseErr",
             )
         }
 
@@ -264,25 +269,29 @@ class LuluEasyTierVpnService : VpnService() {
         }
         startForegroundNotification(cleanName)
 
-        if (EasyTierJNI.runNetworkInstance(toml) != 0) {
-            val nativeErr = safeLastError() ?: "无法启动 EasyTier 实例"
+        val runErr: String? = try {
+            if (EasyTierJNI.runNetworkInstance(toml) != 0) safeLastError() ?: "无法启动 EasyTier 实例" else null
+        } catch (t: Throwable) {
+            t.message ?: safeLastError() ?: "启动 EasyTier 发生异常"
+        }
+        if (runErr != null) {
             stopInstanceAndTunLocked()
             return EasyTierStatusParser.Snapshot(
                 available = true,
                 running = false,
                 vpnActive = false,
                 networkName = cleanName,
-                error = "启动 EasyTier 失败：$nativeErr",
+                error = "启动 EasyTier 失败：$runErr",
             )
         }
 
-        // Wait for EasyTier DHCP to assign our virtual IPv4 address (typically 1-3s).
+        // Wait for EasyTier instance to publish its virtual IPv4 address (typically <1s).
         var latest = queryStatusLocked()
-        for (attempt in 0 until 40) {
+        for (attempt in 0 until 25) {
             if (latest.selfIp.isNotEmpty()) break
             if (!latest.running && !latest.error.isNullOrBlank() && attempt >= 4) break
             try {
-                Thread.sleep(350)
+                Thread.sleep(300)
             } catch (_: InterruptedException) {
                 break
             }
@@ -297,7 +306,7 @@ class LuluEasyTierVpnService : VpnService() {
                 running = false,
                 vpnActive = false,
                 networkName = cleanName,
-                error = errDetail ?: "已启动 EasyTier，但 14 秒内未分配虚拟 IP，请检查网络连接或自定义中继节点。",
+                error = errDetail ?: "已启动 EasyTier，但未获取到虚拟 IP，请重试。",
             )
         }
 
@@ -313,13 +322,13 @@ class LuluEasyTierVpnService : VpnService() {
             )
         }
 
-        val tunRc = try {
-            EasyTierJNI.setTunFd(EasyTierConfigBuilder.DEFAULT_INSTANCE_NAME, pfd.fd)
+        val tunErr: String? = try {
+            val rc = EasyTierJNI.setTunFd(EasyTierConfigBuilder.DEFAULT_INSTANCE_NAME, pfd.fd)
+            if (rc != 0) safeLastError() ?: "setTunFd 返回 $rc" else null
         } catch (t: Throwable) {
-            -1
+            t.message ?: safeLastError() ?: "绑定虚拟网卡异常"
         }
-        if (tunRc != 0) {
-            val nativeErr = safeLastError() ?: "setTunFd 返回 $tunRc"
+        if (tunErr != null) {
             try {
                 pfd.close()
             } catch (_: Throwable) {
@@ -330,7 +339,7 @@ class LuluEasyTierVpnService : VpnService() {
                 running = false,
                 vpnActive = false,
                 networkName = cleanName,
-                error = "绑定虚拟网卡失败：$nativeErr",
+                error = "绑定虚拟网卡失败：$tunErr",
             )
         }
 

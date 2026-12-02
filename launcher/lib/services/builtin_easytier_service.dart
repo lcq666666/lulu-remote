@@ -156,9 +156,26 @@ class BuiltInEasyTierService {
   static const _prefCustomPeers = 'easytier_custom_peers';
 
   static const defaultPublicPeers = <String>[
-    'tcp://public.easytier.cn:11010',
-    'udp://public.easytier.cn:11010',
+    'wss://ouret.ccwu.cc',
+    'tcp://public.easytier.top:11010',
+    'udp://public.easytier.top:11010',
   ];
+
+  /// Computes a deterministic, collision-resistant virtual IPv4 in `10.126.0.0/16`
+  /// (64,000+ slots) so EasyTier activates its TUN immediately (<1s) even when
+  /// this machine is the first device in the room.
+  static String deterministicIpv4Cidr(String seed) {
+    final input = seed.trim().isEmpty ? 'lulu-pc' : seed.trim();
+    final bytes = utf8.encode(input);
+    var hash = 0x811c9dc5;
+    for (final b in bytes) {
+      hash ^= (b & 0xff);
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    final octet3 = ((hash >> 8) % 254) + 1; // 1..254
+    final octet4 = (hash % 252) + 2; // 2..253
+    return '10.126.$octet3.$octet4/16';
+  }
 
   final MethodChannel _channel;
   final SecureStore _secureStore;
@@ -206,11 +223,13 @@ class BuiltInEasyTierService {
     if (trimmed.isEmpty) return null;
     for (final uriStr in normalizePeers(trimmed)) {
       final uri = Uri.tryParse(uriStr);
+      const allowedSchemes = {'tcp', 'udp', 'ws', 'wss', 'wg', 'quic'};
+      final portRequired = uri != null && uri.scheme != 'ws' && uri.scheme != 'wss';
       if (uri == null ||
-          !{'tcp', 'udp', 'ws', 'wss', 'wg', 'quic'}.contains(uri.scheme) ||
+          !allowedSchemes.contains(uri.scheme) ||
           uri.host.isEmpty ||
-          uri.port <= 0) {
-        return '中继节点格式无效：$uriStr（示例：tcp://public.easytier.cn:11010）';
+          (portRequired && uri.port <= 0)) {
+        return '中继节点格式无效：$uriStr（示例：wss://ouret.ccwu.cc 或 tcp://你的IP:11010）';
       }
     }
     return null;
@@ -242,6 +261,7 @@ class BuiltInEasyTierService {
     required String hostname,
     List<String> customPeers = const [],
     String instanceName = 'lulu_easytier',
+    String ipv4Cidr = '',
     int mtu = 1360,
   }) {
     final cleanName = networkName.trim();
@@ -250,11 +270,15 @@ class BuiltInEasyTierService {
     final cleanHost = sanitizeHostname(hostname);
     final peers = customPeers.isEmpty ? defaultPublicPeers : customPeers;
     final clampedMtu = mtu.clamp(1200, 1500);
+    final resolvedIpv4 = ipv4Cidr.trim().isEmpty
+        ? deterministicIpv4Cidr('windows:$cleanHost:$cleanName')
+        : ipv4Cidr.trim();
 
     final sb = StringBuffer()
       ..writeln('instance_name = ${_tomlString(instanceName)}')
       ..writeln('hostname = ${_tomlString(cleanHost)}')
-      ..writeln('dhcp = true')
+      ..writeln('ipv4 = ${_tomlString(resolvedIpv4)}')
+      ..writeln('dhcp = false')
       ..writeln('listeners = [')
       ..writeln('  "udp://0.0.0.0:11010",')
       ..writeln('  "tcp://0.0.0.0:11010",')
@@ -275,6 +299,7 @@ class BuiltInEasyTierService {
     sb
       ..writeln('[flags]')
       ..writeln('latency_first = true')
+      ..writeln('bind_device = false')
       ..writeln('disable_ipv6 = false')
       ..writeln('disable_p2p = false')
       ..writeln('disable_udp_hole_punching = false')
@@ -308,6 +333,13 @@ class BuiltInEasyTierService {
         if (resolvedNetwork.isEmpty) {
           resolvedNetwork =
               (decoded['network_name'] as String? ?? '').trim();
+        }
+        if (resolvedNetwork.isEmpty && decoded['config'] is String) {
+          final match = RegExp(r'network_name\s*=\s*"([^"]+)"')
+              .firstMatch(decoded['config'] as String);
+          if (match != null) {
+            resolvedNetwork = match.group(1)?.trim() ?? '';
+          }
         }
       }
     } catch (_) {}

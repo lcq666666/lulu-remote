@@ -9,7 +9,7 @@ import org.junit.Test
 class EasyTierConfigBuilderTest {
 
     @Test
-    fun buildsDefaultChinaBootstrapTomlWithIpv6AndSymHolePunching() {
+    fun buildsDefaultBootstrapTomlWithDeterministicIpv4AndP2pFlags() {
         val toml = EasyTierConfigBuilder.buildToml(
             networkName = "qiangge-home",
             networkSecret = "s3cr\"et\\pass",
@@ -17,12 +17,14 @@ class EasyTierConfigBuilderTest {
         )
         assertTrue(toml.contains("instance_name = \"lulu_easytier\""))
         assertTrue(toml.contains("hostname = \"Xiaomi-14-Pro\""))
-        assertTrue(toml.contains("dhcp = true"))
+        assertTrue(Regex("""ipv4 = "10\.126\.\d+\.\d+/16"""").containsMatchIn(toml))
+        assertTrue(toml.contains("dhcp = false"))
         assertTrue(toml.contains("network_name = \"qiangge-home\""))
         assertTrue(toml.contains("network_secret = \"s3cr\\\"et\\\\pass\""))
-        assertTrue(toml.contains("uri = \"tcp://public.easytier.cn:11010\""))
-        assertTrue(toml.contains("uri = \"udp://public.easytier.cn:11010\""))
+        assertTrue(toml.contains("uri = \"wss://ouret.ccwu.cc\""))
+        assertTrue(toml.contains("uri = \"tcp://public.easytier.top:11010\""))
         assertTrue(toml.contains("latency_first = true"))
+        assertTrue(toml.contains("bind_device = false"))
         assertTrue(toml.contains("disable_ipv6 = false"))
         assertTrue(toml.contains("disable_sym_hole_punching = false"))
         assertTrue(toml.contains("mtu = 1360"))
@@ -43,7 +45,7 @@ class EasyTierConfigBuilderTest {
         )
         assertTrue(toml.contains("uri = \"tcp://1.2.3.4:11010\""))
         assertTrue(toml.contains("uri = \"udp://5.6.7.8:11010\""))
-        assertFalse(toml.contains("public.easytier.cn"))
+        assertFalse(toml.contains("ouret.ccwu.cc"))
     }
 
     @Test(expected = IllegalArgumentException::class)

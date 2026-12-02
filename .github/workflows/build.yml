@@ -293,7 +293,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/easytier-jniLibs
-          key: easytier-android-jni-v2.6.4-ndk27-v1
+          key: easytier-android-jni-v2.6.4-ndk27-v2-with-ffi
       - name: Set up Rust toolchain for EasyTier Android JNI
         if: steps.easytier-cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
@@ -308,7 +308,7 @@ jobs:
           cache_dir="$HOME/.cache/easytier-jniLibs"
           dst_dir="$GITHUB_WORKSPACE/launcher/android/app/src/main/jniLibs"
           mkdir -p "$cache_dir" "$dst_dir"
-          if [ "$CACHE_HIT" != "true" ] || [ ! -f "$cache_dir/arm64-v8a/libeasytier_android_jni.so" ] || [ ! -f "$cache_dir/armeabi-v7a/libeasytier_android_jni.so" ]; then
+          if [ "$CACHE_HIT" != "true" ] || [ ! -f "$cache_dir/arm64-v8a/libeasytier_ffi.so" ] || [ ! -f "$cache_dir/arm64-v8a/libeasytier_android_jni.so" ] || [ ! -f "$cache_dir/armeabi-v7a/libeasytier_ffi.so" ] || [ ! -f "$cache_dir/armeabi-v7a/libeasytier_android_jni.so" ]; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq protobuf-compiler
             command -v cargo-ndk >/dev/null 2>&1 || cargo install cargo-ndk --locked
@@ -317,13 +317,34 @@ jobs:
             git clone --branch "$EASYTIER_VERSION" --depth 1 https://github.com/EasyTier/EasyTier.git "$et_dir"
             export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
             export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-            export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-            (cd "$et_dir" && rustup target add aarch64-linux-android armv7-linux-androideabi && cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -o "$cache_dir" build --release -p easytier-android-jni)
+            (cd "$et_dir" && rustup target add aarch64-linux-android armv7-linux-androideabi)
+            # 1) Build libeasytier_ffi.so first (exports collect_network_infos, run_network_instance, etc.)
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+            export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+            (cd "$et_dir" && cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -o "$cache_dir" build --release -p easytier-ffi)
+            # 2) Build libeasytier_android_jni.so via `cargo rustc` (reuses all compiled deps!) explicitly
+            #    linked against libeasytier_ffi.so so Android API 24+ RTLD_LOCAL sees DT_NEEDED: libeasytier_ffi.so.
+            (cd "$et_dir" && cargo ndk --platform 26 -t arm64-v8a rustc --release -p easytier-android-jni -- -C "link-arg=-L$et_dir/target/aarch64-linux-android/release" -C "link-arg=-Wl,--no-as-needed" -C "link-arg=-leasytier_ffi")
+            (cd "$et_dir" && cargo ndk --platform 26 -t armeabi-v7a rustc --release -p easytier-android-jni -- -C "link-arg=-L$et_dir/target/armv7-linux-androideabi/release" -C "link-arg=-Wl,--no-as-needed" -C "link-arg=-leasytier_ffi")
+            mkdir -p "$cache_dir/arm64-v8a" "$cache_dir/armeabi-v7a"
+            cp -f "$et_dir/target/aarch64-linux-android/release/libeasytier_android_jni.so" "$cache_dir/arm64-v8a/"
+            cp -f "$et_dir/target/armv7-linux-androideabi/release/libeasytier_android_jni.so" "$cache_dir/armeabi-v7a/"
           fi
           mkdir -p "$dst_dir/arm64-v8a" "$dst_dir/armeabi-v7a"
-          cp -f "$cache_dir/arm64-v8a/libeasytier_android_jni.so" "$dst_dir/arm64-v8a/"
-          cp -f "$cache_dir/armeabi-v7a/libeasytier_android_jni.so" "$dst_dir/armeabi-v7a/"
-          ls -lh "$dst_dir"/arm64-v8a/libeasytier_android_jni.so "$dst_dir"/armeabi-v7a/libeasytier_android_jni.so
+          for abi in arm64-v8a armeabi-v7a; do
+            cp -f "$cache_dir/$abi/libeasytier_ffi.so" "$dst_dir/$abi/"
+            cp -f "$cache_dir/$abi/libeasytier_android_jni.so" "$dst_dir/$abi/"
+          done
+          # Verify DT_NEEDED + exported FFI symbols on BOTH ABIs so dlopen can never fail on-device.
+          readelf="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          nm_tool="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          for abi in arm64-v8a armeabi-v7a; do
+            "$readelf" -d "$dst_dir/$abi/libeasytier_android_jni.so" | grep -q 'libeasytier_ffi\.so' || { echo "::error::$abi libeasytier_android_jni.so missing DT_NEEDED libeasytier_ffi.so"; exit 1; }
+            for sym in collect_network_infos run_network_instance set_tun_fd parse_config retain_network_instance get_error_msg free_string; do
+              "$nm_tool" -D --defined-only "$dst_dir/$abi/libeasytier_ffi.so" | grep -qw "$sym" || { echo "::error::$abi libeasytier_ffi.so missing symbol $sym"; exit 1; }
+            done
+          done
+          ls -lh "$dst_dir"/arm64-v8a/libeasytier_*.so "$dst_dir"/armeabi-v7a/libeasytier_*.so
       - name: Run Android native input & viewport unit tests
         working-directory: launcher
         run: |
@@ -400,9 +421,11 @@ jobs:
               for lib in (
                   'lib/arm64-v8a/liblulu_stream.so',
                   'lib/arm64-v8a/libgojni.so',
+                  'lib/arm64-v8a/libeasytier_ffi.so',
                   'lib/arm64-v8a/libeasytier_android_jni.so',
                   'lib/armeabi-v7a/liblulu_stream.so',
                   'lib/armeabi-v7a/libgojni.so',
+                  'lib/armeabi-v7a/libeasytier_ffi.so',
                   'lib/armeabi-v7a/libeasytier_android_jni.so',
               ):
                   assert lib in names, f'Missing native library {lib}'

@@ -27,11 +27,10 @@ object EasyTierJNI {
         if (loadAttempted) return false
         loadAttempted = true
         return try {
-            try {
-                System.loadLibrary("easytier_ffi")
-            } catch (_: UnsatisfiedLinkError) {
-                // Some builds statically link easytier_ffi into easytier_android_jni.
-            }
+            // `libeasytier_android_jni.so` dynamically references symbols exported by
+            // `libeasytier_ffi.so` (`collect_network_infos`, `run_network_instance`, etc.),
+            // so `easytier_ffi` MUST be loaded first.
+            System.loadLibrary("easytier_ffi")
             System.loadLibrary("easytier_android_jni")
             loaded = true
             lastLoadError = null

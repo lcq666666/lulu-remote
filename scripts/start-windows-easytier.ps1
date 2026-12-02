@@ -13,8 +13,9 @@ param(
     [string]$RoomSecret = "",
     [string]$Hostname = $env:COMPUTERNAME,
     [string[]]$Peers = @(
-        "tcp://public.easytier.cn:11010",
-        "udp://public.easytier.cn:11010"
+        "wss://ouret.ccwu.cc",
+        "tcp://public.easytier.top:11010",
+        "udp://public.easytier.top:11010"
     ),
     [switch]$Stop
 )
@@ -106,11 +107,22 @@ function Escape-Toml([string]$s) {
     return "`"$e`""
 }
 
+$seedBytes = [System.Text.Encoding]::UTF8.GetBytes("windows:$Hostname`:$RoomName")
+[uint32]$h = 2166136261
+foreach ($b in $seedBytes) {
+    $h = $h -bxor $b
+    $h = [uint32](([uint64]$h * 16777619) -band 0xFFFFFFFF)
+}
+$oct3 = (($h -shr 8) % 254) + 1
+$oct4 = ($h % 252) + 2
+$AssignedCidr = "10.126.$oct3.$oct4/16"
+
 $PeerBlocks = ($Peers | ForEach-Object { "[[peer]]`nuri = $(Escape-Toml $_)`n" }) -join "`n"
 $Toml = @"
 instance_name = "lulu_easytier"
 hostname = $(Escape-Toml $Hostname)
-dhcp = true
+ipv4 = "$AssignedCidr"
+dhcp = false
 listeners = [
   "udp://0.0.0.0:11010",
   "tcp://0.0.0.0:11010",
@@ -123,6 +135,7 @@ network_secret = $(Escape-Toml $RoomSecret)
 $PeerBlocks
 [flags]
 latency_first = true
+bind_device = false
 disable_ipv6 = false
 disable_p2p = false
 disable_udp_hole_punching = false
