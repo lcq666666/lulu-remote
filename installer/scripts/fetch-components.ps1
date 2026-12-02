@@ -139,8 +139,7 @@ $easyTierSha = Get-Sha256 $easyTierZip
 if ($easyTierSha -ne $EasyTierSha256.ToLower()) {
     throw "EasyTier SHA-256 mismatch! Expected $EasyTierSha256, got $easyTierSha."
 }
-$easyTierStage = Join-Path $VendorDir '_easytier_stage'
-if (Test-Path $easyTierStage) { Remove-Item $easyTierStage -Recurse -Force }
+$easyTierStage = Join-Path $env:TEMP ("lulu-easytier-stage-" + [guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $easyTierZip -DestinationPath $easyTierStage -Force
 $easyTierDir = Join-Path $VendorDir 'easytier'
 if (Test-Path $easyTierDir) { Remove-Item $easyTierDir -Recurse -Force }
@@ -150,8 +149,8 @@ foreach ($bin in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll', 'Packe
     if ($found.Count -lt 1) { throw "Missing $bin inside EasyTier archive." }
     Copy-Item -LiteralPath $found[0].FullName -Destination (Join-Path $easyTierDir $bin) -Force
 }
-Remove-Item $easyTierStage -Recurse -Force
-Remove-Item $easyTierZip -Force
+Remove-Item $easyTierStage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $easyTierZip -Force -ErrorAction SilentlyContinue
 $manifest += '## EasyTier'
 $manifest += "- Version: v$EasyTierVersion"
 $manifest += "- Release asset: $($easyTierAsset.name)"
