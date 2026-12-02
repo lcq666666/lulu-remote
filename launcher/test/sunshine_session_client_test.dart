@@ -354,7 +354,7 @@ void main() {
             '</root>',
           );
         }
-        expect(uri.queryParameters['mode'], '1280x720x60');
+        expect(uri.queryParameters['mode'], '1280x720x30');
         return XmlDocument.parse(
           '<root status_code="200">'
           '<sessionUrl0>rtsp://100.64.1.10:48010</sessionUrl0>'
