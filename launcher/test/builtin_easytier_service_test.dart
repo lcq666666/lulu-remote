@@ -77,6 +77,21 @@ void main() {
       expect(toml, contains('mtu = 1360'));
     });
 
+    test('quotes Windows config paths containing spaces for PowerShell Start-Process', () {
+      final cmd = BuiltInEasyTierService.buildWindowsElevatedLaunchCommand(
+        corePath: r'C:\Program Files\LULU Remote\vendor\easytier\easytier-core.exe',
+        configPath: r'C:\Users\alice\AppData\Local\LULU Remote\easytier\lulu_easytier.toml',
+        workingDirectory: r'C:\Program Files\LULU Remote\vendor\easytier',
+      );
+      expect(
+        cmd,
+        contains(
+          r'''-ArgumentList '-c "C:\Users\alice\AppData\Local\LULU Remote\easytier\lulu_easytier.toml"' ''',
+        ),
+      );
+      expect(cmd, contains('-Verb RunAs'));
+    });
+
     test('parses Windows easytier-cli JSON node + peer outputs cleanly', () {
       const nodeJson = '{"hostname":"chiqiangli","ipv4_addr":"10.126.42.1/16","config":"network_name = \\"qiangge-home\\"\\n"}';
       const peerJson = '['

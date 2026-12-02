@@ -568,6 +568,23 @@ class BuiltInEasyTierService {
 
   static String _psQuote(String value) => "'${value.replaceAll("'", "''")}'";
 
+  /// Builds the Windows PowerShell UAC elevation command for `easytier-core.exe`.
+  ///
+  /// Windows PowerShell's `Start-Process -ArgumentList` joins array items with
+  /// spaces WITHOUT quoting elements that contain spaces (such as `LULU Remote`),
+  /// so `-c "<configPath>"` must carry explicit literal double quotes.
+  static String buildWindowsElevatedLaunchCommand({
+    required String corePath,
+    required String configPath,
+    required String workingDirectory,
+  }) {
+    final safeConfig = configPath.replaceAll('"', '');
+    return 'Start-Process -FilePath ${_psQuote(corePath)} '
+        '-ArgumentList ${_psQuote('-c "$safeConfig"')} '
+        '-WorkingDirectory ${_psQuote(workingDirectory)} '
+        '-Verb RunAs -WindowStyle Hidden';
+  }
+
   Future<BuiltInEasyTierStatus> _windowsStatus() async {
     final bins = locateWindowsBinaries();
     if (bins == null) {
@@ -650,10 +667,11 @@ class BuiltInEasyTierService {
         // Auto-request a single Windows UAC prompt for easytier-core.exe so the
         // user does not need to restart LULU Remote as Administrator.
         final workDir = File(bins.core).parent.path;
-        final psCmd = 'Start-Process -FilePath ${_psQuote(bins.core)} '
-            '-ArgumentList @(\'-c\', ${_psQuote(configFile.path)}) '
-            '-WorkingDirectory ${_psQuote(workDir)} '
-            '-Verb RunAs -WindowStyle Hidden';
+        final psCmd = buildWindowsElevatedLaunchCommand(
+          corePath: bins.core,
+          configPath: configFile.path,
+          workingDirectory: workDir,
+        );
         final uacRes = await Process.run(
           'powershell',
           ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd],
