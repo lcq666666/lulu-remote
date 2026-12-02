@@ -56,6 +56,7 @@ class BuiltInEasyTierStatus {
     required this.selfHostname,
     required this.networkName,
     required this.peers,
+    this.relayInfo = '',
     this.error,
   });
 
@@ -66,6 +67,7 @@ class BuiltInEasyTierStatus {
         selfIp = '',
         selfHostname = '',
         networkName = '',
+        relayInfo = '',
         peers = const [];
 
   factory BuiltInEasyTierStatus.fromMap(Map<Object?, Object?> map) {
@@ -87,6 +89,7 @@ class BuiltInEasyTierStatus {
       selfIp: (map['selfIp'] as String? ?? '').trim(),
       selfHostname: (map['selfHostname'] as String? ?? '').trim(),
       networkName: (map['networkName'] as String? ?? '').trim(),
+      relayInfo: (map['relayInfo'] as String? ?? '').trim(),
       peers: peers,
       error: rawErr == null || rawErr.isEmpty ? null : rawErr,
     );
@@ -98,6 +101,7 @@ class BuiltInEasyTierStatus {
   final String selfIp;
   final String selfHostname;
   final String networkName;
+  final String relayInfo;
   final List<BuiltInEasyTierPeer> peers;
   final String? error;
 
@@ -345,6 +349,7 @@ class BuiltInEasyTierService {
     } catch (_) {}
 
     final peers = <BuiltInEasyTierPeer>[];
+    var relayInfo = '';
     try {
       final decoded = jsonDecode(peerJson);
       final list = decoded is List
@@ -359,13 +364,19 @@ class BuiltInEasyTierService {
                 '')
             .trim();
         final ip = _stripCidr(rawIp);
-        if (ip.isEmpty || ip == selfIp) continue;
         final hostname = (item['hostname'] as String? ?? '').trim();
+        final latMs = _parseLatencyMs(item['lat_ms'] ?? item['latency_ms'] ?? item['path_latency']);
+        if (ip.isEmpty) {
+          if (relayInfo.isEmpty && hostname.isNotEmpty && hostname != selfHostname) {
+            relayInfo = latMs > 0 ? '$hostname · ${latMs}ms' : hostname;
+          }
+          continue;
+        }
+        if (ip == selfIp) continue;
         final costStr = (item['cost'] ?? '').toString().trim().toLowerCase();
         final costNum = int.tryParse(costStr);
         final direct = costStr == 'p2p' || costStr == 'local' || costNum == 1;
         final cost = costNum ?? (direct ? 1 : 2);
-        final latMs = _parseLatencyMs(item['lat_ms'] ?? item['latency_ms'] ?? item['path_latency']);
         final proto = (item['tunnel_proto'] as String? ?? '').trim();
         peers.add(
           BuiltInEasyTierPeer(
@@ -387,6 +398,7 @@ class BuiltInEasyTierService {
       selfIp: selfIp,
       selfHostname: selfHostname,
       networkName: resolvedNetwork,
+      relayInfo: relayInfo,
       peers: peers,
     );
   }

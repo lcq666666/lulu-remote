@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import com.easytier.jni.EasyTierJNI
 import com.lulu.remote.MainActivity
 import java.io.File
@@ -397,6 +398,9 @@ class LuluEasyTierVpnService : VpnService() {
                 .setSession("强哥远程 · EasyTier 极速组网")
                 .setMtu(EasyTierConfigBuilder.DEFAULT_MTU)
                 .addAddress(selfIp, prefixLen)
+                .allowFamily(OsConstants.AF_INET)
+                .allowFamily(OsConstants.AF_INET6)
+                .allowBypass()
 
             val subnetBase = EasyTierStatusParser.subnetBaseIpv4(selfIp, prefixLen)
             if (subnetBase.isNotEmpty()) {
@@ -413,11 +417,14 @@ class LuluEasyTierVpnService : VpnService() {
                 builder.setMetered(false)
             }
 
-            try {
-                builder.addAllowedApplication(packageName)
-            } catch (_: Throwable) {
-                // Fallback if OEM restricts per-app scoping; subnet-only route still prevents loop.
-            }
+            // CRITICAL: Do NOT call `addAllowedApplication(packageName)` here!
+            // Unlike libtailscale, EasyTier Rust core does NOT call VpnService.protect(fd)
+            // on its outbound sockets. On Android 11+ / Xiaomi HyperOS, scoping a subnet-only
+            // VPN with addAllowedApplication(packageName) binds this app's UID exclusively
+            // to the VPN table (which has no 0.0.0.0/0 or ::/0 default route), blackholing
+            // EasyTier's own outbound wss://, STUN, IPv6, and P2P UDP sockets!
+            // Because we ONLY route 10.126.0.0/16 (no default route, no DNS hijack),
+            // all other apps and all external sockets naturally keep using Wi-Fi / 5G directly.
 
             builder.establish()
         } catch (_: Throwable) {

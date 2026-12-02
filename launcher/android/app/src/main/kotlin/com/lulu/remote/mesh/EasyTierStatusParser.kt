@@ -27,6 +27,7 @@ object EasyTierStatusParser {
         val prefixLen: Int = 24,
         val selfHostname: String = "",
         val networkName: String = "",
+        val relayInfo: String = "",
         val peers: List<PeerEntry> = emptyList(),
         val error: String? = null,
     ) {
@@ -38,6 +39,7 @@ object EasyTierStatusParser {
             "prefixLen" to prefixLen,
             "selfHostname" to selfHostname,
             "networkName" to networkName,
+            "relayInfo" to relayInfo,
             "peers" to peers.map { p ->
                 mapOf(
                     "hostname" to p.hostname,
@@ -59,6 +61,7 @@ object EasyTierStatusParser {
             put("prefixLen", prefixLen)
             put("selfHostname", selfHostname)
             put("networkName", networkName)
+            put("relayInfo", relayInfo)
             put("error", error ?: JSONObject.NULL)
             val arr = JSONArray()
             for (p in peers) {
@@ -107,6 +110,7 @@ object EasyTierStatusParser {
                     prefixLen = obj.optInt("prefixLen", 24),
                     selfHostname = obj.optString("selfHostname", ""),
                     networkName = obj.optString("networkName", ""),
+                    relayInfo = obj.optString("relayInfo", ""),
                     peers = peers,
                     error = err,
                 )
@@ -196,18 +200,27 @@ object EasyTierStatusParser {
             }
 
             val parsedPeers = LinkedHashMap<String, PeerEntry>()
+            var relayInfo = ""
             fun ingestRoute(routeObj: JSONObject?) {
                 if (routeObj == null) return
                 val (ip, _) = parseIpv4Inet(routeObj.optJSONObject("ipv4_addr"))
-                if (ip.isEmpty() || ip == selfIp) return
-                val hostname = routeObj.optString("hostname", "").trim().ifEmpty { ip }
+                val hostname = routeObj.optString("hostname", "").trim()
                 val peerId = routeObj.optLong("peer_id", -1L)
                 val cost = routeObj.optInt("cost", 2)
                 val pathLat = routeObj.optInt("path_latency", -1)
                 val latMs = connLatencyMs[peerId] ?: if (pathLat > 0) pathLat else -1
                 val proto = connProto[peerId] ?: ""
+                if (ip.isEmpty()) {
+                    // Foreign/public bootstrap relay peer has no room IPv4; surface it as status!
+                    if (relayInfo.isEmpty() && (hostname.isNotEmpty() || latMs > 0)) {
+                        val name = hostname.ifEmpty { "引导节点" }
+                        relayInfo = if (latMs > 0) "$name · ${latMs}ms" else name
+                    }
+                    return
+                }
+                if (ip == selfIp) return
                 parsedPeers[ip] = PeerEntry(
-                    hostname = hostname,
+                    hostname = hostname.ifEmpty { ip },
                     ip = ip,
                     direct = cost == 1,
                     cost = cost,
@@ -240,6 +253,7 @@ object EasyTierStatusParser {
                 prefixLen = prefixLen,
                 selfHostname = selfHostname,
                 networkName = networkName,
+                relayInfo = relayInfo,
                 peers = parsedPeers.values.sortedWith(
                     compareByDescending<PeerEntry> { it.direct }
                         .thenBy { if (it.latencyMs < 0) Int.MAX_VALUE else it.latencyMs }

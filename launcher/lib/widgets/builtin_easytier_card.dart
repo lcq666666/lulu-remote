@@ -304,6 +304,20 @@ class _BuiltInEasyTierCardState extends State<BuiltInEasyTierCard>
                                     color: theme.muted,
                                   ),
                                 ),
+                              Text(
+                                _status.relayInfo.isNotEmpty
+                                    ? '引导节点：已连通（${_status.relayInfo}）'
+                                    : _status.peers.isNotEmpty
+                                        ? '引导节点：直连已建立'
+                                        : '引导节点：正在握手…',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: _status.relayInfo.isNotEmpty ||
+                                          _status.peers.isNotEmpty
+                                      ? theme.success
+                                      : theme.warning,
+                                ),
+                              ),
                             ],
                           ),
                         ),
