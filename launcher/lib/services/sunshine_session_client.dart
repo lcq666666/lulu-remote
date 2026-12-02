@@ -185,12 +185,12 @@ class SunshineSessionClient {
       //        plaintext /serverinfo if a host uses a non-default HttpsPort.
       onStage?.call('正在探测主机信息…');
       var httpsPort = device.sunshinePort - 5;
-      XmlDocument? tlsInfo;
+      XmlDocument? fastTlsInfo;
       final rttWatch = Stopwatch()..start();
 
       if (fastDirectTls) {
         try {
-          tlsInfo = await tlsGet(
+          fastTlsInfo = await tlsGet(
             Uri(
               scheme: 'https',
               host: device.meshAddress,
@@ -201,11 +201,14 @@ class SunshineSessionClient {
           );
           rttWatch.stop();
         } on Object {
-          tlsInfo = null;
+          fastTlsInfo = null;
         }
       }
 
-      if (tlsInfo == null) {
+      final XmlDocument tlsInfo;
+      if (fastTlsInfo != null) {
+        tlsInfo = fastTlsInfo;
+      } else {
         rttWatch.reset();
         rttWatch.start();
         final plainInfo = await _withTransientRetry(
