@@ -10,7 +10,7 @@ import '../models/device.dart';
 import '../services/mesh_status_service.dart';
 import '../services/power_service.dart';
 import '../services/sunshine_session_client.dart';
-import 'lulu_ui.dart';
+import '../widgets/lulu_ui.dart';
 
 enum _DetailMoreAction {
   wake,
